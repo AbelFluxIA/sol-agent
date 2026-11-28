@@ -16,6 +16,7 @@ import { operacoesAtivas } from '../shutdown'
 import { filaDeRoteiros } from '../services/fila.service'
 import { criarComunicado, listarComunicados, encerrarComunicado } from '../services/avisos.service'
 import { arquivosAgora } from '../middleware/limites'
+import { resumoDoSite } from '../services/site-medicao.service'
 
 const router = Router()
 const A = '/api/app/admin'
@@ -39,6 +40,13 @@ function versaoDoBot(): string {
   if (versao === null) { try { versao = execSync('git rev-parse --short HEAD', { cwd: process.cwd(), timeout: 3000 }).toString().trim() } catch { versao = '' } }
   return versao
 }
+
+// ─── Site (visitas e cliques da página de vendas) ───────────────────────────
+router.get(`${A}/site`, adminAppAuth, async (req: Request, res: Response) => {
+  try {
+    res.json(await resumoDoSite(inteiro(req.query.dias, 14, 1, 90)))
+  } catch (err) { erro(res, err, 'site') }
+})
 
 // ─── Visão geral ─────────────────────────────────────────────────────────────
 router.get(`${A}/resumo`, adminAppAuth, async (req: Request, res: Response) => {

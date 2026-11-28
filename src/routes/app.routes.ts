@@ -32,7 +32,8 @@ import { criarCompra, gerarPix, gerarCheckout, lerPagamento, conferirNaAbacate, 
 import { confirmarPagamento } from '../services/pagamento-entrega.service'
 import { vincularConvite, resumoIndicacao, resgatarDiasGuia, limparPrazoGuia } from '../services/indicacao.service'
 import prisma from '../services/database.service'
-import { registrarAcesso, referenciaDaConta } from '../services/acessos.service'
+import { registrarAcesso, referenciaDaConta, ipDeQuemUsa } from '../services/acessos.service'
+import { registrarEventoDoSite } from '../services/site-medicao.service'
 import { excluirConta } from '../services/conta.service'
 import { geocodeDestination } from '../services/weather.service'
 import { salvarFotoPerfil } from '../services/perfil-foto.service'
@@ -1111,6 +1112,18 @@ router.post('/api/app/viagem/link/desativar', clientAuthMiddleware, async (req: 
 
 // Página pública da viagem (sem login): só quem tem o link secreto. Fica em /api/app porque
 // é o único caminho que o site (Vercel) e o proxy repassam para o bot.
+// Medição do site (visitas e cliques): pública, sem cookie e sem identificar ninguém. O site manda o evento
+// como texto (sendBeacon); o limite é pelo endereço de quem visita, não pelo do intermediário.
+router.post('/api/app/publico/site/evento', express.text({ type: ['text/plain', 'application/octet-stream'], limit: '2kb' }), (req: Request, res: Response) => {
+  res.status(204).end()
+  try {
+    const { ip } = ipDeQuemUsa(req)
+    if (excedeu('site-evento', String(ip || 'ip'), 90, 60_000)) return
+    const corpo = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body
+    if (corpo && typeof corpo === 'object') registrarEventoDoSite(req, corpo)
+  } catch { /* evento malformado: ignora */ }
+})
+
 router.get('/api/app/publico/viagem/:codigo', async (req: Request, res: Response) => {
   try {
     const v = await viagemPublica(String(req.params.codigo))

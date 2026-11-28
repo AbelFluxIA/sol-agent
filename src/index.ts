@@ -12,6 +12,7 @@ import { startDailyJobs, startAvisosDaGuia } from './jobs/daily'
 import { manterGuiasNoPrazo } from './services/guia-prazo.service'
 import { carregarExclusoesPendentes, executarExclusoesVencidas } from './services/exclusao.service'
 import { limparRegistrosVencidos } from './services/acessos.service'
+import { limparEventosDoSite } from './services/site-medicao.service'
 import { waitForActiveOperations, operacoesAtivas } from './shutdown'
 import adminRoutes from './routes/admin.routes'
 import { definirDestinoDosLogs } from './logger'
@@ -142,7 +143,7 @@ async function bootstrap() {
     if (process.env.MODO_CARGA !== '1') setTimeout(exclusoes, 60_000).unref()
 
     // Registros com prazo legal: acesso (6 meses) e compra (5 anos). Limpeza uma vez por dia.
-    const limpeza = () => limparRegistrosVencidos().catch(err => log.error('erro na limpeza de registros legais', err, { step: 'acessos' }))
+    const limpeza = () => { limparRegistrosVencidos().catch(err => log.error('erro na limpeza de registros legais', err, { step: 'acessos' })); limparEventosDoSite().catch(err => log.error('erro na limpeza dos eventos do site', err, { step: 'site' })) }
     setInterval(limpeza, 24 * 3600_000).unref()
     if (process.env.MODO_CARGA !== '1') setTimeout(limpeza, 120_000).unref()
 
