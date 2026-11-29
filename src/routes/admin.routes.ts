@@ -17,6 +17,7 @@ import { filaDeRoteiros } from '../services/fila.service'
 import { criarComunicado, listarComunicados, encerrarComunicado } from '../services/avisos.service'
 import { arquivosAgora } from '../middleware/limites'
 import { resumoDoSite } from '../services/site-medicao.service'
+import { listarReportes, resolverReporte } from '../services/reportes.service'
 
 const router = Router()
 const A = '/api/app/admin'
@@ -40,6 +41,23 @@ function versaoDoBot(): string {
   if (versao === null) { try { versao = execSync('git rev-parse --short HEAD', { cwd: process.cwd(), timeout: 3000 }).toString().trim() } catch { versao = '' } }
   return versao
 }
+
+// ─── Reportes de conteúdo (comentário da Sol ou foto) ───────────────────────
+router.get(`${A}/reportes`, adminAppAuth, async (req: Request, res: Response) => {
+  try {
+    registrar(req, 'listou os reportes de conteúdo')
+    res.json(await listarReportes(req.query.todos !== '1'))
+  } catch (err) { erro(res, err, 'reportes') }
+})
+router.post(`${A}/reportes/resolver`, adminAppAuth, async (req: Request, res: Response) => {
+  try {
+    const id = inteiro(req.body?.id, 0, 0, 2_000_000_000)
+    const ok = id > 0 && await resolverReporte(id, quem(req), txt(req.body?.nota, 500))
+    if (!ok) { res.status(404).json({ error: 'Reporte não encontrado ou já resolvido' }); return }
+    registrar(req, 'resolveu um reporte de conteúdo', undefined, { id })
+    res.json({ ok: true })
+  } catch (err) { erro(res, err, 'reportes-resolver') }
+})
 
 // ─── Site (visitas e cliques da página de vendas) ───────────────────────────
 router.get(`${A}/site`, adminAppAuth, async (req: Request, res: Response) => {

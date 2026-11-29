@@ -7,8 +7,9 @@
 
 import prisma, { conversaPorTelefone } from './database.service'
 
-export type TipoConsentimento = 'termos' | 'sos' | 'localizacao_viagem'
-export const TIPOS_CONSENTIMENTO: TipoConsentimento[] = ['termos', 'sos', 'localizacao_viagem']
+// 'ia_terceiros': aceite de envio do conteúdo da conversa e das fotos a OpenAI e Google (tela ConsentimentoIA, 26/11)
+export type TipoConsentimento = 'termos' | 'sos' | 'localizacao_viagem' | 'ia_terceiros'
+export const TIPOS_CONSENTIMENTO: TipoConsentimento[] = ['termos', 'sos', 'localizacao_viagem', 'ia_terceiros']
 
 interface Consentimento { versao: string; aceito: boolean; em: string }
 
@@ -17,7 +18,7 @@ export async function consentimentos(phone: string): Promise<Record<TipoConsenti
     select distinct on (tipo) tipo, versao, aceito, criado_em
     from public.sol_consentimentos where phone = ${phone}
     order by tipo, criado_em desc`
-  const r = { termos: null, sos: null, localizacao_viagem: null } as Record<TipoConsentimento, Consentimento | null>
+  const r = { termos: null, sos: null, localizacao_viagem: null, ia_terceiros: null } as Record<TipoConsentimento, Consentimento | null>
   for (const l of linhas) r[l.tipo] = { versao: l.versao, aceito: l.aceito, em: l.criado_em.toISOString() }
   return r
 }
@@ -25,6 +26,20 @@ export async function consentimentos(phone: string): Promise<Record<TipoConsenti
 export async function registrarConsentimento(phone: string, tipo: TipoConsentimento, versao: string, aceito: boolean) {
   await prisma.$executeRaw`
     insert into public.sol_consentimentos (phone, tipo, versao, aceito) values (${phone}, ${tipo}, ${versao}, ${aceito})`
+  if (tipo === 'ia_terceiros') aceitesDeIa.delete(phone)
+}
+
+// Aceite de IA de terceiros: sem ele, a conversa e os comentários de foto do app ficam desligados.
+// Guardado por 1 minuto na memória (a conversa consulta a cada mensagem).
+const aceitesDeIa = new Map<string, { aceito: boolean; ate: number }>()
+export async function iaAutorizada(phone: string): Promise<boolean> {
+  const g = aceitesDeIa.get(phone)
+  if (g && g.ate > Date.now()) return g.aceito
+  const [l] = await prisma.$queryRaw<{ aceito: boolean }[]>`select aceito from public.sol_consentimentos where phone = ${phone} and tipo = 'ia_terceiros' order by criado_em desc limit 1`
+  const aceito = !!l?.aceito
+  aceitesDeIa.set(phone, { aceito, ate: Date.now() + 60_000 })
+  if (aceitesDeIa.size > 20_000) aceitesDeIa.clear()
+  return aceito
 }
 
 export async function localizacaoAutorizada(phone: string): Promise<boolean> {

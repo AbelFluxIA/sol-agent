@@ -23,8 +23,9 @@ import { pushLigado, chavePublica, inscricaoValida, inscrever, sair, enviarPush 
 import { nomesDasParadas } from '../services/roteiro-texto'
 import {
   consentimentos, registrarConsentimento, registrarPresenca, lerCadastro, salvarCadastro, roteirosDaSemana,
-  TIPOS_CONSENTIMENTO, type TipoConsentimento,
+  TIPOS_CONSENTIMENTO, type TipoConsentimento, iaAutorizada,
 } from '../services/presenca.service'
+import { criarReporte } from '../services/reportes.service'
 import { log } from '../logger'
 import { excedeu, limitar, limiteGeral, limiteDeArquivos, podeHoje, segredoConfere } from '../middleware/limites'
 import { pedirExclusao, cancelarExclusao, exclusaoPedidaEm, ESPERA_DIAS, PRAZO_DIAS } from '../services/exclusao.service'
@@ -306,9 +307,21 @@ router.get('/api/app/chat/historico', clientAuthMiddleware, async (req: Request,
   }
 })
 
+// Aceite de IA de terceiros (tela ConsentimentoIA): sem ele, a conversa e os comentários de foto do app ficam
+// desligados; o resto do app continua. O app mostra a tela de aceite quando recebe o código 'ia_terceiros'.
+async function exigirAceiteDeIa(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (await iaAutorizada((req as any).clientPhone as string)) { next(); return }
+    res.status(403).json({ error: 'Para conversar com a Sol, aceite o uso de inteligência artificial de empresas parceiras.', codigo: 'ia_terceiros' })
+  } catch (err) {
+    log.error('erro ao conferir o aceite de IA', err, { step: 'app-consentimento' })
+    res.status(500).json({ error: 'Erro interno' })
+  }
+}
+
 // ─── POST /api/app/chat ───────────────────────────────────────────────────────
 // Envia mensagem para a Sol e retorna a resposta (channel: app)
-router.post('/api/app/chat', clientAuthMiddleware, async (req: Request, res: Response) => {
+router.post('/api/app/chat', clientAuthMiddleware, exigirAceiteDeIa, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
   const { message } = req.body
   if (!message || typeof message !== 'string' || !message.trim()) {
@@ -336,6 +349,7 @@ router.post('/api/app/chat', clientAuthMiddleware, async (req: Request, res: Res
 router.post(
   '/api/app/chat/audio',
   clientAuthMiddleware,
+  exigirAceiteDeIa,
   limiteDeArquivos(),
   express.raw({ type: ['audio/*', 'video/webm', 'video/mp4', 'application/octet-stream'], limit: '15mb' }),
   async (req: Request, res: Response) => {
@@ -384,6 +398,7 @@ router.post(
 router.post(
   '/api/app/chat/foto',
   clientAuthMiddleware,
+  exigirAceiteDeIa,
   limiteDeArquivos(),
   express.raw({ type: 'image/*', limit: '15mb' }),
   async (req: Request, res: Response) => {
@@ -1037,6 +1052,36 @@ router.post('/api/app/consentimento', clientAuthMiddleware, async (req: Request,
   } catch (err) {
     log.error('erro ao registrar consentimento', err, { phone, step: 'app-consentimento' })
     res.status(500).json({ error: 'Erro interno' })
+  }
+})
+
+// ─── POST /api/app/reportar ──────────────────────────────────────────────────
+// "Reportar conteúdo": comentário da Sol (IA) ou foto. A equipe vê no painel (aba Reportes).
+router.post('/api/app/reportar', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  if (excedeu('reportar', phone, 10, 3600_000)) { res.status(429).json({ error: 'Muitos reportes em pouco tempo. Tente de novo mais tarde.' }); return }
+  try {
+    const numero = await criarReporte(phone, 'app', req.body ?? {})
+    if (!numero) { res.status(400).json({ error: 'Escolha o que há de errado.' }); return }
+    res.json({ ok: true, numero })
+  } catch (err) {
+    log.error('erro ao registrar reporte', err, { phone, step: 'reportes' })
+    res.status(500).json({ error: 'Não consegui enviar agora. Tente de novo.' })
+  }
+})
+
+// Reporte vindo da página pública de uma viagem compartilhada (quem vê não tem conta): vale só com um link ativo
+router.post('/api/app/publico/reportar', limitar('reportar-publico', 5, 3600_000), async (req: Request, res: Response) => {
+  try {
+    const b = req.body ?? {}
+    const viagem = typeof b.referencia?.viagem === 'string' ? await viagemPublica(b.referencia.viagem) : null
+    if (!viagem || viagem === 'encerrado') { res.status(404).json({ error: 'Este link não está mais ativo.' }); return }
+    const numero = await criarReporte(null, 'publico', { ...b, alvo: 'foto_compartilhada' })
+    if (!numero) { res.status(400).json({ error: 'Escolha o que há de errado.' }); return }
+    res.json({ ok: true, numero })
+  } catch (err) {
+    log.error('erro ao registrar reporte público', err, { step: 'reportes' })
+    res.status(500).json({ error: 'Não consegui enviar agora. Tente de novo.' })
   }
 })
 
