@@ -309,10 +309,12 @@ router.get('/api/app/chat/historico', clientAuthMiddleware, async (req: Request,
 
 // Aceite de IA de terceiros (tela ConsentimentoIA): sem ele, a conversa e os comentários de foto do app ficam
 // desligados; o resto do app continua. O app mostra a tela de aceite quando recebe o código 'ia_terceiros'.
+// Só vale para o app que já tem a tela de aceite (ele se identifica com o cabeçalho X-Sol-IA): o app instalado
+// de uma versão anterior não teria como mostrar o pedido e ficaria sem conversa até ser atualizado.
 async function exigirAceiteDeIa(req: Request, res: Response, next: NextFunction) {
   try {
-    if (await iaAutorizada((req as any).clientPhone as string)) { next(); return }
-    res.status(403).json({ error: 'Para conversar com a Sol, aceite o uso de inteligência artificial de empresas parceiras.', codigo: 'ia_terceiros' })
+    if (!req.headers['x-sol-ia'] || await iaAutorizada((req as any).clientPhone as string)) { next(); return }
+    res.status(403).json({ error: 'Para usar a conversa e os comentários de foto, aceite a IA de terceiros em Perfil, IA de terceiros.', codigo: 'ia_terceiros' })
   } catch (err) {
     log.error('erro ao conferir o aceite de IA', err, { step: 'app-consentimento' })
     res.status(500).json({ error: 'Erro interno' })
