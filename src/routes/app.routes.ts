@@ -18,7 +18,7 @@ import { fotoDoLocal, fotosLigadas } from '../services/fotos-lugar.service'
 import { trocarAtividade, avaliarAtividade, avaliacoesDoRoteiro, MOTIVOS_DE_TROCA } from '../services/troca.service'
 import { lerLugar, podeConsultarGoogle } from '../services/verificacao.service'
 import { pertoDeMim } from '../services/perto.service'
-import { avisosPara, dispensarAviso } from '../services/avisos.service'
+import { avisosPara, dispensarAviso, alertasUrgentesDaCidade } from '../services/avisos.service'
 import { pushLigado, chavePublica, inscricaoValida, inscrever, sair, enviarPush } from '../services/push.service'
 import { nomesDasParadas } from '../services/roteiro-texto'
 import {
@@ -1127,7 +1127,8 @@ router.get('/api/app/publico/roteiro/:codigo', limitar('rpu-abrir', 120, 60_000)
     const r = await roteiroPublico(codigo, nova)
     if (!r) { res.status(404).json({ error: 'Roteiro não encontrado' }); return }
     if (r === 'despublicado') { res.status(410).json({ error: 'Este roteiro não está mais disponível' }); return }
-    res.set('X-Robots-Tag', 'noindex, nofollow').json(r)
+    const alertas = await alertasUrgentesDaCidade(r.destino).catch(() => [])
+    res.set('X-Robots-Tag', 'noindex, nofollow').json({ ...r, alertas })
   } catch (err) {
     log.error('erro ao abrir roteiro público', err, { step: 'v2-rpu' })
     res.status(500).json({ error: 'Erro interno' })

@@ -45,6 +45,14 @@ async function comunicadosAtivos(cidades: string[]): Promise<Comunicado[]> {
   return todos.filter(c => !c.cidade || lista.includes(c.cidade))
 }
 
+// Alertas urgentes em vigor para uma cidade (comunicados da equipe): aparecem no topo de páginas públicas
+// de roteiro, que nunca escondem um alerta (RA-V2-07)
+export async function alertasUrgentesDaCidade(destino: string): Promise<{ titulo: string; texto: string; link: string | null }[]> {
+  const cidade = String(destino || '').replace(/\s*[-–]\s*[A-Z]{2}$/, '')
+  if (!cidade.trim()) return []
+  return (await comunicadosAtivos([cidade, destino])).filter(c => c.nivel === 'urgente' && c.cidade).map(c => ({ titulo: c.titulo, texto: c.texto, link: c.link }))
+}
+
 // ─── Avisos automáticos (Guia Sol, durante a viagem) ─────────────────────────
 export async function criarAviso(phone: string, a: { tipo: string; nivel: Nivel; titulo: string; texto: string; link?: string | null; chave: string; validoAte?: Date }): Promise<void> {
   await prisma.$executeRaw`
