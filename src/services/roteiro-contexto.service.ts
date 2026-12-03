@@ -10,7 +10,7 @@ import { geocodeDestination } from './weather.service'
 import { log } from '../logger'
 
 export type Transporte = 'aviao' | 'carro' | 'onibus' | 'local'
-export interface ExtrasDoPedido { transporte?: Transporte; partida?: { lat: number; lng: number }; em: number }
+export interface ExtrasDoPedido { transporte?: Transporte; partida?: { lat: number; lng: number }; paradasDoModelo?: string[]; em: number }
 
 // Extras do pedido feito pelo app (não cabem nas colunas da conversa). Em memória por 3 h:
 // se o bot reiniciar no meio, o roteiro sai sem o ponto de partida, mas sai.
@@ -71,10 +71,11 @@ export async function montarContexto(phone: string, destino: string, chegada: st
   if (e?.partida) {
     const centro = await geocodeDestination(destino).catch(() => null)
     partidaVale = !!centro && distanciaKm({ lat: centro.lat, lng: centro.lon }, e.partida) <= 80
-    if (!partidaVale) guardarExtras(phone, { transporte: e.transporte })
+    if (!partidaVale) guardarExtras(phone, { transporte: e.transporte, paradasDoModelo: e.paradasDoModelo })
   }
   if (e?.partida && partidaVale) tarefas.push(lugarDaPosicao(e.partida.lat, e.partida.lng).then(l => { ctx.partida = l ? `perto de ${l} (posição do celular: ${e.partida!.lat.toFixed(4)}, ${e.partida!.lng.toFixed(4)})` : `posição do celular: ${e.partida!.lat.toFixed(4)}, ${e.partida!.lng.toFixed(4)}` }))
-  tarefas.push(lerCadastro(phone).then(c => { ctx.gostos = c.gostos ?? []; ctx.lugaresDesejados = c.lugaresDesejados ?? [] }).catch(() => { /* sem cadastro */ }))
+  // V2 (RPU): paradas do roteiro público usado como modelo entram na frente dos lugares desejados do cadastro
+  tarefas.push(lerCadastro(phone).then(c => { ctx.gostos = c.gostos ?? []; ctx.lugaresDesejados = [...(e?.paradasDoModelo ?? []), ...(c.lugaresDesejados ?? [])] }).catch(() => { ctx.lugaresDesejados = e?.paradasDoModelo ?? [] }))
   tarefas.push((async () => {
     const conv = await conversaPorTelefone(phone)
     if (!conv) return

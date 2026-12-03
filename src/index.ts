@@ -10,6 +10,7 @@ import appRoutes from './routes/app.routes'
 import prisma from './services/database.service'
 import { startDailyJobs, startAvisosDaGuia } from './jobs/daily'
 import { manterGuiasNoPrazo } from './services/guia-prazo.service'
+import { carregarEquipe, manterGuiaDaEquipe } from './services/equipe.service'
 import { carregarExclusoesPendentes, executarExclusoesVencidas } from './services/exclusao.service'
 import { limparRegistrosVencidos } from './services/acessos.service'
 import { limparEventosDoSite } from './services/site-medicao.service'
@@ -132,7 +133,8 @@ async function bootstrap() {
 
     // Prazo da Guia (comprada ou por crédito): de 10 em 10 minutos mantém ligada quem está no prazo,
     // avisa quando está perto do fim e encerra as vencidas (só cria avisos; não envia mensagem sozinha)
-    const prazoDaGuia = () => manterGuiasNoPrazo().catch(err => log.error('erro ao conferir o prazo das guias', err, { step: 'guia-prazo' }))
+    const prazoDaGuia = () => manterGuiasNoPrazo().then(() => manterGuiaDaEquipe()).catch(err => log.error('erro ao conferir o prazo das guias', err, { step: 'guia-prazo' }))
+    carregarEquipe().catch(err => log.error('erro ao carregar o modo da equipe', err, { step: 'equipe' }))
     setInterval(prazoDaGuia, 600_000).unref()
     void prazoDaGuia()
 

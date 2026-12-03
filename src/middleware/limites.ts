@@ -1,6 +1,7 @@
 // Limites de uso e segredos de rotas: tudo em memória (zera ao reiniciar), o
 // bastante para frear abuso sem depender de banco.
 import crypto from 'crypto'
+import { estaDesbloqueado } from '../services/equipe-estado'
 import { Request, Response, NextFunction } from 'express'
 import { config } from '../config'
 import { log } from '../logger'
@@ -77,6 +78,7 @@ const diarios = new Map<string, { dia: string; n: number }>()
 // true = ainda pode (e conta o uso); false = passou do limite de hoje
 export function podeHoje(nome: string, phone: string, limite: number): boolean {
   if (limite <= 0) return true
+  if (estaDesbloqueado(phone.split(':')[0])) return true // equipe com os recursos desbloqueados: sem limite diário
   const dia = new Date().toISOString().slice(0, 10)
   const k = `${nome}:${phone}`
   const atual = diarios.get(k)

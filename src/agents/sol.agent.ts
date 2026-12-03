@@ -34,6 +34,7 @@ import { estadoDaGuia } from '../services/guia-prazo.service'
 import { cidadeDaPosicao } from '../services/sugestoes.service'
 import { sendWithTyping, sendHuman, sendCtaButton, sendInteractiveButtons, sendImage } from '../services/whatsapp.service'
 import { guardarExtras, lerExtras, montarContexto, type Transporte } from '../services/roteiro-contexto.service'
+import { estaDesbloqueado } from '../services/equipe-estado'
 import { conferirRoteiro, reforcarNegocios, cabeNoHorarioEscrito, garantirImperdiveis, garantirInteresses } from '../services/verificacao.service'
 import { avisosParaConversa } from '../services/avisos.service'
 import { formatoDeConversa } from '../services/formato'
@@ -397,7 +398,7 @@ export async function processMessage(
   // Conversa grátis (sem a Guia): limite de mensagens por dia, somando app e
   // WhatsApp (RA-SOL-02). No limite a Sol avisa sem chamar a IA.
   const limite = conversation.hasCompanion ? config.regras.guiaMensagensDia : config.regras.chatMensagensDia
-  if (limite > 0 && (await contarMensagensDeHoje(phone)) >= limite) {
+  if (limite > 0 && !estaDesbloqueado(phone) && (await contarMensagensDeHoje(phone)) >= limite) {
     await saveMessage(phone, 'user', userMessage)
     const aviso = conversation.hasCompanion
       ? `Você chegou ao limite de hoje da Guia Sol (${limite} mensagens). Amanhã eu volto a responder. Seu roteiro, o mapa e os telefones úteis continuam disponíveis. Em emergência, use o SOS ou ligue 190.`
@@ -736,13 +737,14 @@ export interface PedidoRoteiroApp {
   origem?: string
   transporte?: Transporte               // como volta: avião, carro, ônibus ou "local" (mora/está na cidade)
   partida?: { lat: number; lng: number } // posição do celular na hora do pedido (ponto de partida sem hospedagem)
+  paradasDoModelo?: string[]             // V2 (RPU): paradas do roteiro público usado como modelo
 }
 
 export async function criarRoteiroPeloApp(phone: string, p: PedidoRoteiroApp, pago = false): Promise<string> {
   marcarCanal(phone, 'app')
   cancelGuiaReminder(phone)
   const conv = await getOrCreateConversation(phone)
-  guardarExtras(phone, { transporte: p.transporte, partida: p.partida })
+  guardarExtras(phone, { transporte: p.transporte, partida: p.partida, paradasDoModelo: p.paradasDoModelo })
   const familia = p.quemVai === 'família'
     ? `família com ${p.adultos ?? 2} ${(p.adultos ?? 2) === 1 ? 'adulto' : 'adultos'}${p.criancas ? ` e ${p.criancas} ${p.criancas === 1 ? 'criança' : 'crianças'} (até 12 anos)` : ''}`
     : p.quemVai

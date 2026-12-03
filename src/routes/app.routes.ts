@@ -26,6 +26,8 @@ import {
   TIPOS_CONSENTIMENTO, type TipoConsentimento, iaAutorizada,
 } from '../services/presenca.service'
 import { criarReporte } from '../services/reportes.service'
+import { definirDesbloqueio, estaDesbloqueado, veV2 } from '../services/equipe.service'
+import { contarUso, despublicarRoteiro, meusRoteirosPublicados, paradasDoModelo, publicarRoteiro, roteiroPublico } from '../services/rpu.service'
 import { log } from '../logger'
 import { excedeu, limitar, limiteGeral, limiteDeArquivos, podeHoje, segredoConfere } from '../middleware/limites'
 import { pedirExclusao, cancelarExclusao, exclusaoPedidaEm, ESPERA_DIAS, PRAZO_DIAS } from '../services/exclusao.service'
@@ -233,6 +235,8 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       regras: config.regras,
       recursos: { fotosLocais: fotosLigadas() },
       admin: ehAdmin(phone),
+      // Só para a equipe: recursos desbloqueados (sem limite e sem pagamento) e recursos da V2 visíveis
+      equipe: ehAdmin(phone) ? { desbloqueado: estaDesbloqueado(phone), v2: veV2(phone) } : undefined,
       // Roteiros gerados nesta semana (RA-ROT-01) e cadastro/aceites do app
       cota: { ...cota, limite: conv.hasCompanion ? config.regras.guiaRoteirosSemana : config.regras.roteirosGratisSemana },
       cadastro,
@@ -669,7 +673,9 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
   if (preco.diasPagos > 0) {
     res.status(402).json({ error: 'Pagamento necessário', pagamento: { tipo: 'roteiro', dias, diasPagos: preco.diasPagos, valorCentavos: preco.valorCentavos, temGratis: preco.temGratis } }); return
   }
-  if (excedeu('criar-roteiro', phone, 3, 600_000)) { res.status(429).json({ error: 'Espere alguns minutos antes de pedir outro roteiro.' }); return }
+  if (!estaDesbloqueado(phone) && excedeu('criar-roteiro', phone, 3, 600_000)) { res.status(429).json({ error: 'Espere alguns minutos antes de pedir outro roteiro.' }); return }
+  // V2 (RPU-03): "Usar este roteiro" leva as paradas do roteiro público; a conferência é refeita para as datas novas
+  const modelo = veV2(phone) && typeof b.modelo === 'string' ? await paradasDoModelo(b.modelo).catch(() => []) : []
   const pedido: PedidoRoteiroApp = {
     destino: b.destino.trim().slice(0, 80),
     chegada: b.chegada,
@@ -689,6 +695,7 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
     transporte: (['aviao', 'carro', 'onibus', 'local'] as const).find(t => t === b.transporte),
     partida: b.partida && Number.isFinite(Number(b.partida.lat)) && Number.isFinite(Number(b.partida.lng)) && Math.abs(Number(b.partida.lat)) <= 90 && Math.abs(Number(b.partida.lng)) <= 180
       ? { lat: Number(b.partida.lat), lng: Number(b.partida.lng) } : undefined,
+    paradasDoModelo: modelo.length ? modelo : undefined,
   }
   try {
     const antes = (await listItineraries(phone)).length
@@ -1055,6 +1062,80 @@ router.post('/api/app/consentimento', clientAuthMiddleware, async (req: Request,
     log.error('erro ao registrar consentimento', err, { phone, step: 'app-consentimento' })
     res.status(500).json({ error: 'Erro interno' })
   }
+})
+
+// ─── Equipe: desbloquear recursos ───────────────────────────────────────────
+// Botão das contas de administração: ligado = tudo sem limite e sem pagamento, mais os recursos da V2;
+// desligado = a conta volta a ser de usuário comum.
+router.post('/api/app/equipe/desbloqueio', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  if (!ehAdmin(phone)) { res.status(403).json({ error: 'Sem permissão' }); return }
+  if (typeof req.body?.ligado !== 'boolean') { res.status(400).json({ error: 'Informe ligado: true ou false' }); return }
+  try {
+    const r = await definirDesbloqueio(phone, req.body.ligado)
+    res.json({ ok: true, ...r, v2: veV2(phone) })
+  } catch (err) {
+    log.error('erro ao mudar o modo da equipe', err, { phone, step: 'equipe' })
+    res.status(500).json({ error: 'Não consegui mudar agora' })
+  }
+})
+
+// ─── V2 · RPU: roteiro público compartilhável (só a equipe publica, por enquanto) ───
+function exigirV2(req: Request, res: Response, next: NextFunction) {
+  if (veV2((req as any).clientPhone as string)) { next(); return }
+  res.status(403).json({ error: 'Recurso em testes, disponível só para a equipe.' })
+}
+router.post('/api/app/v2/roteiro/publicar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    // RA-RPU-01: só maior de idade com os termos aceitos publica
+    const barreira = await barreiraDeConta(phone)
+    if (barreira) { res.status(403).json({ error: barreira }); return }
+    const r = typeof req.body?.itineraryId === 'string' ? await publicarRoteiro(phone, req.body.itineraryId) : null
+    if (!r) { res.status(404).json({ error: 'Roteiro não encontrado ou ainda não está pronto.' }); return }
+    res.json({ ok: true, ...r })
+  } catch (err) {
+    log.error('erro ao publicar roteiro', err, { phone, step: 'v2-rpu' })
+    res.status(500).json({ error: 'Não consegui publicar agora' })
+  }
+})
+router.post('/api/app/v2/roteiro/despublicar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const ok = typeof req.body?.codigo === 'string' && await despublicarRoteiro(phone, req.body.codigo)
+    if (!ok) { res.status(404).json({ error: 'Link não encontrado ou já despublicado.' }); return }
+    res.json({ ok: true })
+  } catch (err) {
+    log.error('erro ao despublicar roteiro', err, { phone, step: 'v2-rpu' })
+    res.status(500).json({ error: 'Não consegui despublicar agora' })
+  }
+})
+router.get('/api/app/v2/roteiros-publicados', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try {
+    res.json({ publicados: await meusRoteirosPublicados((req as any).clientPhone as string) })
+  } catch (err) {
+    log.error('erro ao listar roteiros publicados', err, { step: 'v2-rpu' })
+    res.status(500).json({ error: 'Erro interno' })
+  }
+})
+// Página pública do roteiro (quem recebe o link não precisa de conta)
+router.get('/api/app/publico/roteiro/:codigo', limitar('rpu-abrir', 120, 60_000), async (req: Request, res: Response) => {
+  try {
+    const { ip } = ipDeQuemUsa(req)
+    const codigo = String(req.params.codigo || '').slice(0, 30)
+    const nova = !excedeu(`rpu-visto:${codigo}`, String(ip || 'ip'), 1, 3600_000) // a mesma pessoa conta uma abertura por hora
+    const r = await roteiroPublico(codigo, nova)
+    if (!r) { res.status(404).json({ error: 'Roteiro não encontrado' }); return }
+    if (r === 'despublicado') { res.status(410).json({ error: 'Este roteiro não está mais disponível' }); return }
+    res.set('X-Robots-Tag', 'noindex, nofollow').json(r)
+  } catch (err) {
+    log.error('erro ao abrir roteiro público', err, { step: 'v2-rpu' })
+    res.status(500).json({ error: 'Erro interno' })
+  }
+})
+router.post('/api/app/publico/roteiro/:codigo/usar', limitar('rpu-usar', 30, 3600_000), async (req: Request, res: Response) => {
+  await contarUso(String(req.params.codigo || '').slice(0, 30))
+  res.json({ ok: true })
 })
 
 // ─── POST /api/app/reportar ──────────────────────────────────────────────────
