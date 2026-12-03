@@ -18,6 +18,7 @@ import { criarComunicado, listarComunicados, encerrarComunicado } from '../servi
 import { arquivosAgora } from '../middleware/limites'
 import { resumoDoSite } from '../services/site-medicao.service'
 import { listarReportes, resolverReporte } from '../services/reportes.service'
+import { diariosEmAnalise, decidirDiario } from '../services/diario.service'
 
 const router = Router()
 const A = '/api/app/admin'
@@ -57,6 +58,20 @@ router.post(`${A}/reportes/resolver`, adminAppAuth, async (req: Request, res: Re
     registrar(req, 'resolveu um reporte de conteúdo', undefined, { id })
     res.json({ ok: true })
   } catch (err) { erro(res, err, 'reportes-resolver') }
+})
+
+// ─── V2 · diários esperando aprovação (todo conteúdo público passa pela equipe antes: RA-V2-05) ───
+router.get(`${A}/diarios`, adminAppAuth, async (req: Request, res: Response) => {
+  try { registrar(req, 'abriu a fila de diários'); res.json({ fila: await diariosEmAnalise() }) } catch (err) { erro(res, err, 'diarios') }
+})
+router.post(`${A}/diarios/decidir`, adminAppAuth, async (req: Request, res: Response) => {
+  try {
+    const id = inteiro(req.body?.id, 0, 0, 2_000_000_000)
+    const ok = id > 0 && typeof req.body?.aprovar === 'boolean' && await decidirDiario(id, req.body.aprovar, quem(req), txt(req.body?.motivo, 300))
+    if (!ok) { res.status(404).json({ error: 'Diário não encontrado ou já decidido' }); return }
+    registrar(req, `${req.body.aprovar ? 'aprovou' : 'recusou'} um diário`, undefined, { id })
+    res.json({ ok: true })
+  } catch (err) { erro(res, err, 'diarios-decidir') }
 })
 
 // ─── Site (visitas e cliques da página de vendas) ───────────────────────────

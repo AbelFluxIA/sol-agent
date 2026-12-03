@@ -27,6 +27,7 @@ import {
 } from '../services/presenca.service'
 import { criarReporte } from '../services/reportes.service'
 import { definirDesbloqueio, estaDesbloqueado, veV2 } from '../services/equipe.service'
+import { meuDiario, salvarDiario, pedirPublicacao, despublicarDiario, diarioPublico } from '../services/diario.service'
 import { contarUso, despublicarRoteiro, meusRoteirosPublicados, paradasDoModelo, publicarRoteiro, roteiroPublico } from '../services/rpu.service'
 import { log } from '../logger'
 import { excedeu, limitar, limiteGeral, limiteDeArquivos, podeHoje, segredoConfere } from '../middleware/limites'
@@ -1118,6 +1119,47 @@ router.get('/api/app/v2/roteiros-publicados', clientAuthMiddleware, exigirV2, as
     res.status(500).json({ error: 'Erro interno' })
   }
 })
+// ─── V2 · DIA: diário da viagem (só a equipe monta e publica, por enquanto) ───
+router.get('/api/app/v2/diario', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try {
+    const d = await meuDiario((req as any).clientPhone as string, String(req.query.id || ''))
+    if (!d) { res.status(404).json({ error: 'Roteiro não encontrado ou ainda não está pronto.' }); return }
+    res.json(d)
+  } catch (err) { log.error('erro ao montar o diário', err, { step: 'v2-dia' }); res.status(500).json({ error: 'Não consegui montar o diário agora' }) }
+})
+router.post('/api/app/v2/diario/salvar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try {
+    const ok = await salvarDiario((req as any).clientPhone as string, String(req.body?.itineraryId || ''), { notas: req.body?.notas, ocultas: req.body?.ocultas })
+    if (!ok) { res.status(404).json({ error: 'Roteiro não encontrado.' }); return }
+    res.json({ ok: true })
+  } catch (err) { log.error('erro ao salvar o diário', err, { step: 'v2-dia' }); res.status(500).json({ error: 'Não consegui salvar agora' }) }
+})
+router.post('/api/app/v2/diario/publicar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const barreira = await barreiraDeConta(phone) // menor não publica diário (RA-DIA-03)
+    if (barreira) { res.status(403).json({ error: barreira }); return }
+    const r = await pedirPublicacao(phone, String(req.body?.itineraryId || ''))
+    if (!r) { res.status(404).json({ error: 'Roteiro não encontrado.' }); return }
+    res.json({ ok: true, ...r })
+  } catch (err) { log.error('erro ao pedir a publicação do diário', err, { phone, step: 'v2-dia' }); res.status(500).json({ error: 'Não consegui publicar agora' }) }
+})
+router.post('/api/app/v2/diario/despublicar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try {
+    const ok = await despublicarDiario((req as any).clientPhone as string, String(req.body?.itineraryId || ''))
+    res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'Diário não está publicado.' })
+  } catch (err) { log.error('erro ao despublicar o diário', err, { step: 'v2-dia' }); res.status(500).json({ error: 'Não consegui despublicar agora' }) }
+})
+router.get('/api/app/publico/diario/:codigo', limitar('dia-abrir', 120, 60_000), async (req: Request, res: Response) => {
+  try {
+    const d = await diarioPublico(String(req.params.codigo || '').slice(0, 30))
+    if (!d) { res.status(404).json({ error: 'Diário não encontrado' }); return }
+    if (d === 'analise') { res.status(202).json({ estado: 'analise' }); return }
+    if (d === 'fora') { res.status(410).json({ error: 'Este diário não está mais disponível' }); return }
+    res.set('X-Robots-Tag', 'noindex, nofollow').json(d)
+  } catch (err) { log.error('erro ao abrir diário público', err, { step: 'v2-dia' }); res.status(500).json({ error: 'Erro interno' }) }
+})
+
 // Página pública do roteiro (quem recebe o link não precisa de conta)
 router.get('/api/app/publico/roteiro/:codigo', limitar('rpu-abrir', 120, 60_000), async (req: Request, res: Response) => {
   try {
@@ -1158,8 +1200,10 @@ router.post('/api/app/reportar', clientAuthMiddleware, async (req: Request, res:
 router.post('/api/app/publico/reportar', limitar('reportar-publico', 5, 3600_000), async (req: Request, res: Response) => {
   try {
     const b = req.body ?? {}
+    // vale para uma viagem compartilhada ou para um diário público que esteja no ar
     const viagem = typeof b.referencia?.viagem === 'string' ? await viagemPublica(b.referencia.viagem) : null
-    if (!viagem || viagem === 'encerrado') { res.status(404).json({ error: 'Este link não está mais ativo.' }); return }
+    const diario = !viagem && typeof b.referencia?.diario === 'string' ? await diarioPublico(b.referencia.diario) : null
+    if (!(viagem && viagem !== 'encerrado') && !(diario && typeof diario === 'object')) { res.status(404).json({ error: 'Este link não está mais ativo.' }); return }
     const numero = await criarReporte(null, 'publico', { ...b, alvo: 'foto_compartilhada' })
     if (!numero) { res.status(400).json({ error: 'Escolha o que há de errado.' }); return }
     res.json({ ok: true, numero })
