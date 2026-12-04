@@ -53,6 +53,7 @@ async function simular(url: string, metodo: string, corpo: any): Promise<{ statu
   const supabase = !!process.env.SUPABASE_URL && url.startsWith(process.env.SUPABASE_URL)
   if (supabase) {
     if (u.pathname.startsWith('/rest/v1/')) return null // tabelas do próprio projeto: é o banco de verdade
+    if (metodo.toUpperCase() === 'GET' && u.pathname.startsWith('/storage/v1/object/public/')) return null // ler um arquivo público não muda nada: passa de verdade
     if (u.pathname.includes('/functions/v1/generate-pdf')) { contar('pdf'); await espera(entre(1500, 2500) * FATOR); return { status: 200, data: { url: 'https://carga.teste/roteiro-de-teste.pdf', share_code: null } } }
     if (u.pathname.includes('/functions/v1/check-credits')) { contar('creditos'); await espera(200 * FATOR); return { status: 200, data: { allowed: true, customer: { free_credits: 1 } } } }
     contar('arquivos'); await espera(entre(200, 500) * FATOR)

@@ -4,6 +4,7 @@
 // entram as fotos do álbum da pessoa que caem nesse período.
 
 import crypto from 'crypto'
+import { enderecosPublicos, esquecerFotos } from './foto-publica.service'
 import { config } from '../config'
 import prisma, { phoneVariants } from './database.service'
 import { getAlbum, type GrupoAlbum } from './album.service'
@@ -108,6 +109,7 @@ export async function criarLinkDaViagem(phone: string, alvo: { inicio?: string; 
 export async function desativarLinkDaViagem(phone: string, codigo: string): Promise<boolean> {
   const n = await prisma.$executeRaw`update public.sol_viagens_link set desativado_em = now()
     where codigo = ${codigo} and phone = any(${phoneVariants(phone)}) and desativado_em is null`
+  if (n > 0) esquecerFotos('viagem', codigo)
   return n > 0
 }
 
@@ -135,12 +137,15 @@ export async function viagemPublica(codigo: string): Promise<ViagemPublica | 'en
   const nome = (conversa?.name || '').trim().split(/\s+/)[0]
   const quem = nome && !/^(não|nao|viajante)$/i.test(nome) ? ` de ${nome}` : ''
 
+  // Nenhum endereço de foto sai com o telefone do dono
+  const capa = roteiro?.storyPhotoUrl ?? null
+  const publico = enderecosPublicos('viagem', codigo, [capa, ...fotos.map(f => f.url)])
   return {
     titulo: l.destino ? `Viagem${quem} para ${l.destino}` : `Viagem${quem}`,
     de: l.de.toISOString(),
     ate: l.ate.toISOString(),
-    capa: roteiro?.storyPhotoUrl ?? null,
-    fotos,
+    capa: capa ? publico(capa) : null,
+    fotos: fotos.map(f => ({ ...f, url: publico(f.url) })),
     convite: conversa?.referralCode ?? null,
     expiraEm: l.expira_em.toISOString(),
   }

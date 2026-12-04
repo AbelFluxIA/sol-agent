@@ -2,6 +2,7 @@
 // que é dela em todas as tabelas e nos arquivos (fotos, PDFs). Os registros de
 // custo (ApiUsage) ficam sem o telefone, para a contabilidade não quebrar.
 import axios from 'axios'
+import { marcarDesbloqueado } from './equipe-estado'
 import { separarAcessosDaConta } from './acessos.service'
 import prisma, { esquecerConversa } from './database.service'
 import { config } from '../config'
@@ -88,6 +89,17 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   await prisma.$executeRaw`delete from public.sol_avisos where phone = ${phone}`
   await prisma.$executeRaw`delete from public.sol_push where phone = ${phone}`
   await prisma.$executeRaw`delete from public.sol_viagens_link where phone = ${phone}`
+  // V2: roteiros públicos, diários, modo da equipe e vitrine de criador saem junto; os links públicos param na hora
+  await prisma.$executeRaw`delete from public.sol_roteiros_publicos where phone = ${phone}`
+  await prisma.$executeRaw`delete from public.sol_diarios where phone = ${phone}`
+  await prisma.$executeRaw`delete from public.sol_equipe where phone = ${phone}`
+  marcarDesbloqueado(phone, false)
+  await prisma.$executeRaw`delete from public.sol_criador_produtos where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_criadores where phone = ${phone}`.catch(() => {})
+  // Reportes: o aviso fica para a equipe, sem o telefone de quem avisou nem de quem resolveu
+  await prisma.$executeRaw`update public.sol_reportes set phone = null where phone = ${phone}`
+  await prisma.$executeRaw`update public.sol_reportes set resolvido_por = null where resolvido_por = ${phone}`
+  await prisma.$executeRaw`update public.sol_diarios set decidido_por = null where decidido_por = ${phone}`
   await prisma.$executeRaw`delete from public.sol_indicacoes where convidado_phone = ${phone} or indicador_phone = ${phone}`
 
   // 4. Conversa (leva junto mensagens e roteiros) e custos sem o telefone

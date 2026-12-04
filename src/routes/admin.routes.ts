@@ -19,6 +19,7 @@ import { arquivosAgora } from '../middleware/limites'
 import { resumoDoSite } from '../services/site-medicao.service'
 import { listarReportes, resolverReporte } from '../services/reportes.service'
 import { diariosEmAnalise, decidirDiario } from '../services/diario.service'
+import { filasDeCriadores, decidirCriador } from '../services/criadores.service'
 
 const router = Router()
 const A = '/api/app/admin'
@@ -60,6 +61,20 @@ router.post(`${A}/reportes/resolver`, adminAppAuth, async (req: Request, res: Re
   } catch (err) { erro(res, err, 'reportes-resolver') }
 })
 
+// ─── V2 · criadores: pedidos, roteiros para a vitrine e links de produtos esperando aprovação ───
+router.get(`${A}/criadores`, adminAppAuth, async (req: Request, res: Response) => {
+  try { registrar(req, 'abriu as filas de criadores'); res.json(await filasDeCriadores()) } catch (err) { erro(res, err, 'criadores') }
+})
+router.post(`${A}/criadores/decidir`, adminAppAuth, async (req: Request, res: Response) => {
+  try {
+    const tipo = (['criador', 'roteiro', 'produto'] as const).find(t => t === req.body?.tipo)
+    const ok = !!tipo && typeof req.body?.aprovar === 'boolean' && await decidirCriador(tipo, txt(String(req.body?.alvo ?? ''), 60), req.body.aprovar, quem(req), txt(req.body?.motivo, 300))
+    if (!ok) { res.status(404).json({ error: 'Item não encontrado ou já decidido' }); return }
+    registrar(req, `${req.body.aprovar ? 'aprovou' : 'recusou'} ${tipo} (V2)`, undefined, { alvo: String(req.body?.alvo ?? '').slice(0, 40) })
+    res.json({ ok: true })
+  } catch (err) { erro(res, err, 'criadores-decidir') }
+})
+
 // ─── V2 · diários esperando aprovação (todo conteúdo público passa pela equipe antes: RA-V2-05) ───
 router.get(`${A}/diarios`, adminAppAuth, async (req: Request, res: Response) => {
   try { registrar(req, 'abriu a fila de diários'); res.json({ fila: await diariosEmAnalise() }) } catch (err) { erro(res, err, 'diarios') }
@@ -67,8 +82,9 @@ router.get(`${A}/diarios`, adminAppAuth, async (req: Request, res: Response) => 
 router.post(`${A}/diarios/decidir`, adminAppAuth, async (req: Request, res: Response) => {
   try {
     const id = inteiro(req.body?.id, 0, 0, 2_000_000_000)
-    const ok = id > 0 && typeof req.body?.aprovar === 'boolean' && await decidirDiario(id, req.body.aprovar, quem(req), txt(req.body?.motivo, 300))
-    if (!ok) { res.status(404).json({ error: 'Diário não encontrado ou já decidido' }); return }
+    if (req.body?.aprovar === false && !txt(req.body?.motivo, 300)) { res.status(400).json({ error: 'Escreva o motivo da recusa: a pessoa vai ver.' }); return }
+    const ok = id > 0 && typeof req.body?.aprovar === 'boolean' && await decidirDiario(id, req.body.aprovar, quem(req), txt(req.body?.motivo, 300), txt(req.body?.pedidoEm, 40))
+    if (!ok) { res.status(409).json({ error: 'Este diário mudou ou já foi decidido. Atualize a fila e veja de novo.' }); return }
     registrar(req, `${req.body.aprovar ? 'aprovou' : 'recusou'} um diário`, undefined, { id })
     res.json({ ok: true })
   } catch (err) { erro(res, err, 'diarios-decidir') }

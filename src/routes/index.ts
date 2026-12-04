@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express'
+import { pastaDaConta } from '../services/foto-publica.service'
 import { processMessage, generateAndSendItinerary, responderOfertaGuia, receberFoto } from '../agents/sol.agent'
 import { canalAtual } from '../services/canal.service'
 import { tratarMensagemDeLogin } from '../services/login.service'
@@ -195,7 +196,7 @@ router.post('/webhook/whatsapp', async (req: Request, res: Response) => {
           try {
             const { buffer: rawBuffer, mimeType } = await downloadMedia(mediaId)
             const { buffer: wmBuffer } = await watermarkVideo(rawBuffer, mimeType)
-            const fileName = `customer-photos/${phone}/${Date.now()}.mp4`
+            const fileName = `customer-photos/${pastaDaConta(phone)}/${Date.now()}.mp4`
             const supabaseUrl = config.supabase?.url || process.env.SUPABASE_URL!
             const serviceKey  = (config.supabase as any)?.serviceKey || process.env.SUPABASE_SERVICE_KEY!
             const uploadRes = await fetch(`${supabaseUrl}/storage/v1/object/${fileName}`, {

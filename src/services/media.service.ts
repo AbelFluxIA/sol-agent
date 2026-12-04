@@ -3,6 +3,7 @@
 // Storage, em customer_photos e no perfil (customers.photos).
 
 import OpenAI from 'openai'
+import { pastaDaConta } from './foto-publica.service'
 import { toFile } from 'openai'
 import { config } from '../config'
 import { log } from '../logger'
@@ -50,7 +51,8 @@ export async function saveCustomerPhotoBuffer(
   }
 
   const ext = tipo === 'image/jpeg' ? 'jpg' : (tipo.split('/')[1] || 'jpg').replace('jpeg', 'jpg')
-  const fileName = `customer-photos/${phone}/${Date.now()}.${ext}`
+  // A pasta não leva o telefone: o endereço da foto aparece em páginas públicas (viagem compartilhada, diário)
+  const fileName = `customer-photos/${pastaDaConta(phone)}/${Date.now()}.${ext}`
 
   const supabaseUrl = config.supabase.url
   const serviceKey = config.supabase.serviceKey

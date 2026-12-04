@@ -3,6 +3,11 @@
 // A equipe vê em Administração, aba Reportes, e analisa em até 2 dias úteis.
 import { log } from '../logger'
 import prisma from './database.service'
+import { config } from '../config'
+import { limpo } from './texto-seguro'
+
+// A foto reportada só pode ser uma foto da Sol (do armazenamento ou do endereço público): o painel abre essa imagem
+const fotoDaSol = (u: string) => u.startsWith(`${config.supabase.url}/storage/`) || u.startsWith(`${config.appPublicUrl}/api/app/publico/foto/`)
 
 export const MOTIVOS = [
   'Comentário da Sol errado, ofensivo ou perigoso',
@@ -11,7 +16,6 @@ export const MOTIVOS = [
   'Outro motivo',
 ] as const
 const ALVOS = new Set(['resposta', 'foto', 'foto_compartilhada'])
-const limpo = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, max) : '')
 export const numeroDoReporte = (id: number | bigint) => `R-${String(id).padStart(4, '0')}`
 
 export interface PedidoDeReporte { alvo?: unknown; motivo?: unknown; detalhe?: unknown; referencia?: { texto?: unknown; foto?: unknown; viagem?: unknown; diario?: unknown; onde?: unknown } }
@@ -24,7 +28,7 @@ export async function criarReporte(phone: string | null, origem: 'app' | 'public
   const foto = limpo(p.referencia?.foto, 600)
   const referencia = {
     texto: limpo(p.referencia?.texto, 1500) || undefined,
-    foto: /^https:\/\//.test(foto) ? foto : undefined,
+    foto: fotoDaSol(foto) ? foto : undefined,
     viagem: limpo(p.referencia?.viagem, 60) || undefined,
     diario: limpo(p.referencia?.diario, 60) || undefined,
     onde: limpo(p.referencia?.onde, 60) || undefined,

@@ -11,6 +11,9 @@ import { trackOperation } from '../shutdown'
 import { cancelGuiaReminder } from '../services/guia-reminder.service'
 import { estadoDoAlbum, apagarFotoDoAlbum, MENSAGEM_BLOQUEIO } from '../services/album.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
+import { Readable } from 'stream'
+import { fotoOriginal, type TipoDePagina } from '../services/foto-publica.service'
+import { cortar } from '../services/texto-seguro'
 import { albumComLinks, criarLinkDaViagem, desativarLinkDaViagem, viagemPublica } from '../services/viagem-link.service'
 import { criarPedido, textoDoPedido, gerarCodigo, conferirCodigoDetalhado, telefoneDoPedido, pedidoExiste, finalidadeDoPedido, bloqueadoAte } from '../services/login.service'
 import { recomendarDestinos, cidadeDaPosicao } from '../services/sugestoes.service'
@@ -27,8 +30,9 @@ import {
 } from '../services/presenca.service'
 import { criarReporte } from '../services/reportes.service'
 import { definirDesbloqueio, estaDesbloqueado, veV2 } from '../services/equipe.service'
+import { pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, retirarProduto, vitrinePublica, contarClique, seloDoRoteiro } from '../services/criadores.service'
 import { meuDiario, salvarDiario, pedirPublicacao, despublicarDiario, diarioPublico } from '../services/diario.service'
-import { contarUso, despublicarRoteiro, meusRoteirosPublicados, paradasDoModelo, publicarRoteiro, roteiroPublico } from '../services/rpu.service'
+import { contarAbertura, contarUso, despublicarRoteiro, meusRoteirosPublicados, paradasDoModelo, publicarRoteiro, roteiroPublico } from '../services/rpu.service'
 import { log } from '../logger'
 import { excedeu, limitar, limiteGeral, limiteDeArquivos, podeHoje, segredoConfere } from '../middleware/limites'
 import { pedirExclusao, cancelarExclusao, exclusaoPedidaEm, ESPERA_DIAS, PRAZO_DIAS } from '../services/exclusao.service'
@@ -69,6 +73,16 @@ async function phoneDaConversa(phone: string): Promise<string> {
 }
 
 // Middleware de autenticação JWT
+// A pessoa logada é a dona deste conteúdo público? (o login é opcional nas páginas públicas)
+function ehODono(req: Request, dono: string): boolean {
+  const auth = req.headers.authorization
+  if (!auth?.startsWith('Bearer ')) return false
+  try {
+    const p = jwt.verify(auth.slice(7), JWT_SECRET) as { phone?: string; uso?: string }
+    return !p.uso && !!p.phone && phoneVariants(p.phone).includes(dono)
+  } catch { return false }
+}
+
 export function clientAuthMiddleware(req: Request, res: Response, next: NextFunction) {
   const auth = req.headers.authorization
   if (!auth?.startsWith('Bearer ')) {
@@ -190,7 +204,7 @@ router.post('/api/app/auth/verificar-otp', limitar('otp-verificar', 30, 600_000)
 // Aceita sem sessão (a tela de entrar também pode quebrar); com sessão, guarda o número.
 router.post('/api/app/erro-cliente', limitar('erro-cliente', 20, 3600_000), (req: Request, res: Response) => {
   const b = req.body ?? {}
-  const txt = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : undefined)
+  const txt = (v: unknown, n: number) => (typeof v === 'string' ? cortar(v, n) : undefined)
   let phone: string | undefined
   try {
     const auth = req.headers.authorization
@@ -462,9 +476,9 @@ router.get('/api/app/roteiro', clientAuthMiddleware, async (req: Request, res: R
 router.post('/api/app/roteiro/trocar', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
   const b = req.body ?? {}
-  const id = typeof b.id === 'string' ? b.id.slice(0, 40) : ''
+  const id = typeof b.id === 'string' ? cortar(b.id, 40) : ''
   const dia = Number(b.dia), indice = Number(b.indice)
-  const nome = typeof b.nome === 'string' ? b.nome.slice(0, 200) : ''
+  const nome = typeof b.nome === 'string' ? cortar(b.nome, 200) : ''
   const motivo = MOTIVOS_DE_TROCA.includes(b.motivo) ? b.motivo : 'outro'
   if (!id || !Number.isInteger(dia) || dia < 0 || dia > 30 || !Number.isInteger(indice) || indice < 0 || indice > 40) { res.status(400).json({ error: 'Informe a atividade' }); return }
   // Trocar atividade é recurso da Guia Sol (RA-ROT-07)
@@ -486,7 +500,7 @@ router.post('/api/app/roteiro/trocar', clientAuthMiddleware, async (req: Request
 router.post('/api/app/roteiro/avaliar', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
   const b = req.body ?? {}
-  const id = typeof b.id === 'string' && b.id ? b.id.slice(0, 40) : null
+  const id = typeof b.id === 'string' && b.id ? cortar(b.id, 40) : null
   const atividade = typeof b.atividade === 'string' ? b.atividade.trim() : ''
   const nota = Number(b.nota)
   if (atividade.length < 2 || ![1, -1, 0].includes(nota)) { res.status(400).json({ error: 'Informe a atividade e a nota' }); return }
@@ -507,8 +521,8 @@ router.post('/api/app/roteiro/avaliar', clientAuthMiddleware, async (req: Reques
 // Pelas regras do Google esses dados não são guardados: o app pede quando a pessoa abre a atividade.
 router.get('/api/app/local-info', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
-  const local = typeof req.query.local === 'string' ? req.query.local.trim().slice(0, 120) : ''
-  const cidade = typeof req.query.cidade === 'string' ? req.query.cidade.trim().slice(0, 80) : ''
+  const local = typeof req.query.local === 'string' ? cortar(req.query.local.trim(), 120) : ''
+  const cidade = typeof req.query.cidade === 'string' ? cortar(req.query.cidade.trim(), 80) : ''
   if (local.length < 3 || !fotosLigadas() || !podeHoje('local-info', phone, config.googlePlaces.infoPorPessoaDia) || !podeConsultarGoogle()) { res.status(204).end(); return }
   try {
     const l = await lerLugar(cidade && !local.toLowerCase().includes(cidade.toLowerCase().split(/\s*-\s*/)[0]) ? `${local}, ${cidade}` : local, null,
@@ -560,7 +574,7 @@ router.get('/api/app/perto', clientAuthMiddleware, async (req: Request, res: Res
 // automáticos da Guia (tempo ruim hoje, evento hoje, parada do roteiro fechada).
 router.get('/api/app/avisos', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
-  const cidade = typeof req.query.cidade === 'string' ? req.query.cidade.trim().slice(0, 80) : null
+  const cidade = typeof req.query.cidade === 'string' ? cortar(req.query.cidade.trim(), 80) : null
   try {
     res.set('Cache-Control', 'private, no-store').json({ avisos: await avisosPara(phone, cidade) })
   } catch (err) {
@@ -572,7 +586,7 @@ router.get('/api/app/avisos', clientAuthMiddleware, async (req: Request, res: Re
 // A pessoa dispensou um aviso
 router.post('/api/app/avisos/lido', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
-  const id = typeof req.body?.id === 'string' ? req.body.id.slice(0, 20) : ''
+  const id = typeof req.body?.id === 'string' ? cortar(req.body.id, 20) : ''
   if (!/^[ac]\d+$/.test(id)) { res.status(400).json({ error: 'Informe o aviso' }); return }
   try { await dispensarAviso(phone, id); res.json({ ok: true }) } catch (err) {
     log.error('erro ao dispensar aviso', err, { phone, step: 'avisos' })
@@ -605,7 +619,7 @@ router.post('/api/app/push/inscrever', clientAuthMiddleware, async (req: Request
 })
 router.post('/api/app/push/sair', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
-  const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.slice(0, 1000) : ''
+  const endpoint = typeof req.body?.endpoint === 'string' ? cortar(req.body.endpoint, 1000) : ''
   if (!endpoint) { res.status(400).json({ error: 'Informe o aparelho' }); return }
   try { await sair(phone, endpoint); res.json({ ok: true }) } catch (err) {
     log.error('erro ao desligar notificações', err, { phone, step: 'push' })
@@ -676,9 +690,10 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
   }
   if (!estaDesbloqueado(phone) && excedeu('criar-roteiro', phone, 3, 600_000)) { res.status(429).json({ error: 'Espere alguns minutos antes de pedir outro roteiro.' }); return }
   // V2 (RPU-03): "Usar este roteiro" leva as paradas do roteiro público; a conferência é refeita para as datas novas
-  const modelo = veV2(phone) && typeof b.modelo === 'string' ? await paradasDoModelo(b.modelo).catch(() => []) : []
+  // O roteiro-modelo só vale se o pedido for para o mesmo destino dele (quem troca o destino começa do zero)
+  const modelo = veV2(phone) && typeof b.modelo === 'string' ? await paradasDoModelo(b.modelo, String(b.destino || '')).catch(() => []) : []
   const pedido: PedidoRoteiroApp = {
-    destino: b.destino.trim().slice(0, 80),
+    destino: cortar(b.destino.trim(), 80),
     chegada: b.chegada,
     saida: b.saida,
     horaChegada: hora.test(b.horaChegada) ? b.horaChegada : undefined,
@@ -687,12 +702,12 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
     adultos: Number.isInteger(b.adultos) ? Math.min(Math.max(b.adultos, 1), 6) : undefined,
     criancas: Number.isInteger(b.criancas) ? Math.min(Math.max(b.criancas, 0), 6) : undefined,
     pet: b.pet && typeof b.pet.tipo === 'string' && typeof b.pet.porte === 'string'
-      ? { tipo: b.pet.tipo.slice(0, 20), porte: b.pet.porte.slice(0, 20) }
+      ? { tipo: cortar(b.pet.tipo, 20), porte: cortar(b.pet.porte, 20) }
       : undefined,
-    tipos: Array.isArray(b.tipos) ? b.tipos.filter((t: unknown) => typeof t === 'string').slice(0, 3).map((t: string) => t.slice(0, 40)) : [],
+    tipos: Array.isArray(b.tipos) ? b.tipos.filter((t: unknown) => typeof t === 'string').slice(0, 3).map((t: string) => cortar(t, 40)) : [],
     custos: ['econômico', 'melhor custo-benefício', 'conforto'].includes(b.custos) ? b.custos : 'melhor custo-benefício',
-    hospedagem: typeof b.hospedagem === 'string' && b.hospedagem.trim() ? b.hospedagem.trim().slice(0, 120) : undefined,
-    origem: typeof b.origem === 'string' && b.origem.trim() ? b.origem.trim().slice(0, 80) : undefined,
+    hospedagem: typeof b.hospedagem === 'string' && b.hospedagem.trim() ? cortar(b.hospedagem.trim(), 120) : undefined,
+    origem: typeof b.origem === 'string' && b.origem.trim() ? cortar(b.origem.trim(), 80) : undefined,
     transporte: (['aviao', 'carro', 'onibus', 'local'] as const).find(t => t === b.transporte),
     partida: b.partida && Number.isFinite(Number(b.partida.lat)) && Number.isFinite(Number(b.partida.lng)) && Math.abs(Number(b.partida.lat)) <= 90 && Math.abs(Number(b.partida.lng)) <= 180
       ? { lat: Number(b.partida.lat), lng: Number(b.partida.lng) } : undefined,
@@ -757,7 +772,7 @@ router.get('/api/app/sugestoes', clientAuthMiddleware, async (req: Request, res:
   try {
     let base: string | null = null
     if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) base = await cidadeDaPosicao(lat, lng)
-    if (!base && typeof req.query.cidade === 'string' && req.query.cidade.trim()) base = req.query.cidade.trim().slice(0, 80)
+    if (!base && typeof req.query.cidade === 'string' && req.query.cidade.trim()) base = cortar(req.query.cidade.trim(), 80)
     if (!base) base = (await getOrCreateConversation(phone)).destination || 'João Pessoa - PB'
     res.json({ base, sugestoes: await recomendarDestinos(phone, base) })
   } catch (err) {
@@ -770,8 +785,8 @@ router.get('/api/app/sugestoes', clientAuthMiddleware, async (req: Request, res:
 // Foto de um local do roteiro (Google Maps). 204 quando não há foto ou está desligado.
 router.get('/api/app/foto-local', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
-  const local = typeof req.query.local === 'string' ? req.query.local.trim().slice(0, 120) : ''
-  const cidade = typeof req.query.cidade === 'string' ? req.query.cidade.trim().slice(0, 80) : ''
+  const local = typeof req.query.local === 'string' ? cortar(req.query.local.trim(), 120) : ''
+  const cidade = typeof req.query.cidade === 'string' ? cortar(req.query.cidade.trim(), 80) : ''
   const lat = Number(req.query.lat)
   const lng = Number(req.query.lng)
   const perto = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0) ? { lat, lng } : null
@@ -819,13 +834,13 @@ router.post('/api/app/cadastro', clientAuthMiddleware, async (req: Request, res:
   }
   // Onboarding: gostos (tipos de passeio), viagem em mente e lugares que quer conhecer
   const textos = (v: unknown, max: number, tam: number) =>
-    Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map(t => t.trim().slice(0, tam)).slice(0, max) : undefined
+    Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map(t => cortar(t.trim(), tam)).slice(0, max) : undefined
   const data = /^\d{4}-\d{2}-\d{2}$/
   let viagemLimpa: { destino: string; chegada?: string; saida?: string } | null | undefined
   if (viagem === null) viagemLimpa = null
   else if (viagem && typeof viagem === 'object' && typeof viagem.destino === 'string' && viagem.destino.trim()) {
     viagemLimpa = {
-      destino: viagem.destino.trim().slice(0, 80),
+      destino: cortar(viagem.destino.trim(), 80),
       chegada: data.test(viagem.chegada) ? viagem.chegada : undefined,
       saida: data.test(viagem.saida) ? viagem.saida : undefined,
     }
@@ -837,7 +852,7 @@ router.post('/api/app/cadastro', clientAuthMiddleware, async (req: Request, res:
       const conv = await getOrCreateConversation(phone)
       if (!conv.touristProfile) await updateConversation(phone, { touristProfile: `foco em ${gostosLimpos.join(', ')}` })
     }
-    if (typeof nome === 'string' && nome.trim().length >= 2) { await getOrCreateConversation(phone); await updateConversation(phone, { name: nome.trim().slice(0, 60) }) }
+    if (typeof nome === 'string' && nome.trim().length >= 2) { await getOrCreateConversation(phone); await updateConversation(phone, { name: cortar(nome.trim(), 60) }) }
     // Menor de 18 não conclui o cadastro (conta restrita, RA-MEN-01): fica só com SOS e telefones úteis
     if (concluir === true) {
       const nasc = typeof nascimento === 'string' ? nascimento : (await lerCadastro(phone)).nascimento
@@ -1057,7 +1072,7 @@ router.post('/api/app/consentimento', clientAuthMiddleware, async (req: Request,
     res.status(400).json({ error: 'Consentimento inválido' }); return
   }
   try {
-    await registrarConsentimento(phone, tipo as TipoConsentimento, versao.trim().slice(0, 40), aceito)
+    await registrarConsentimento(phone, tipo as TipoConsentimento, cortar(versao.trim(), 40), aceito)
     res.json({ ok: true, consentimentos: await consentimentos(phone) })
   } catch (err) {
     log.error('erro ao registrar consentimento', err, { phone, step: 'app-consentimento' })
@@ -1119,6 +1134,55 @@ router.get('/api/app/v2/roteiros-publicados', clientAuthMiddleware, exigirV2, as
     res.status(500).json({ error: 'Erro interno' })
   }
 })
+// ─── V2 · CRI: criadores e influencers (só a equipe, por enquanto) ───────────
+router.get('/api/app/v2/criador', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try { res.json(await painelDoCriador((req as any).clientPhone as string)) } catch (err) { log.error('erro no painel do criador', err, { step: 'v2-cri' }); res.status(500).json({ error: 'Erro interno' }) }
+})
+router.post('/api/app/v2/criador/pedir', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const barreira = await barreiraDeConta(phone) // criador é conta de maior de idade (RA-CRI-01)
+    if (barreira) { res.status(403).json({ error: barreira }); return }
+    const r = await pedirCriador(phone, req.body ?? {})
+    if (!r.ok) { res.status(400).json({ error: r.motivo }); return }
+    res.json({ ok: true })
+  } catch (err) { log.error('erro no pedido de criador', err, { phone, step: 'v2-cri' }); res.status(500).json({ error: 'Não consegui enviar agora' }) }
+})
+router.post('/api/app/v2/criador/roteiro', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try {
+    const ok = await roteiroNaVitrine((req as any).clientPhone as string, String(req.body?.codigo || ''), { naVitrine: req.body?.naVitrine, parceriaPaga: req.body?.parceriaPaga })
+    res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'Roteiro publicado não encontrado, ou você ainda não é criador aprovado.' })
+  } catch (err) { log.error('erro ao pôr roteiro na vitrine', err, { step: 'v2-cri' }); res.status(500).json({ error: 'Erro interno' }) }
+})
+router.post('/api/app/v2/criador/produto', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try {
+    const r = await adicionarProduto((req as any).clientPhone as string, req.body ?? {})
+    if (!r.ok) { res.status(400).json({ error: r.motivo }); return }
+    res.json({ ok: true, id: r.id })
+  } catch (err) { log.error('erro ao adicionar produto', err, { step: 'v2-cri' }); res.status(500).json({ error: 'Não consegui salvar agora' }) }
+})
+router.post('/api/app/v2/criador/produto/retirar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try {
+    const ok = await retirarProduto((req as any).clientPhone as string, Number(req.body?.id) || 0)
+    res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'Produto não encontrado.' })
+  } catch (err) { log.error('erro ao retirar produto', err, { step: 'v2-cri' }); res.status(500).json({ error: 'Erro interno' }) }
+})
+// Vitrine pública do criador. Quem está logado como menor de idade não recebe os links de produtos (RA-CRI-14).
+router.get('/api/app/publico/criador/:slug', limitar('cri-abrir', 120, 60_000), async (req: Request, res: Response) => {
+  try {
+    let menor = false
+    const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+    if (token) { try { const { phone } = jwt.verify(token, config.jwtSecret) as { phone?: string }; if (phone) { const c = await lerCadastro(phone); menor = !!c.nascimento && idadeEm(c.nascimento) < 18 } } catch { /* visitante sem sessão válida */ } }
+    const v = await vitrinePublica(String(req.params.slug || '').slice(0, 40), menor)
+    if (!v) { res.status(404).json({ error: 'Página não encontrada' }); return }
+    res.set('X-Robots-Tag', 'noindex, nofollow').json(v)
+  } catch (err) { log.error('erro ao abrir vitrine', err, { step: 'v2-cri' }); res.status(500).json({ error: 'Erro interno' }) }
+})
+router.post('/api/app/publico/produto/:id/clique', limitar('cri-clique', 60, 3600_000), async (req: Request, res: Response) => {
+  await contarClique(Number(req.params.id) || 0)
+  res.json({ ok: true })
+})
+
 // ─── V2 · DIA: diário da viagem (só a equipe monta e publica, por enquanto) ───
 router.get('/api/app/v2/diario', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
   try {
@@ -1163,22 +1227,55 @@ router.get('/api/app/publico/diario/:codigo', limitar('dia-abrir', 120, 60_000),
 // Página pública do roteiro (quem recebe o link não precisa de conta)
 router.get('/api/app/publico/roteiro/:codigo', limitar('rpu-abrir', 120, 60_000), async (req: Request, res: Response) => {
   try {
-    const { ip } = ipDeQuemUsa(req)
+    const { ip, via } = ipDeQuemUsa(req)
     const codigo = String(req.params.codigo || '').slice(0, 30)
-    const nova = !excedeu(`rpu-visto:${codigo}`, String(ip || 'ip'), 1, 3600_000) // a mesma pessoa conta uma abertura por hora
-    const r = await roteiroPublico(codigo, nova)
+    const r = await roteiroPublico(codigo)
     if (!r) { res.status(404).json({ error: 'Roteiro não encontrado' }); return }
     if (r === 'despublicado') { res.status(410).json({ error: 'Este roteiro não está mais disponível' }); return }
-    const alertas = await alertasUrgentesDaCidade(r.destino).catch(() => [])
-    res.set('X-Robots-Tag', 'noindex, nofollow').json({ ...r, alertas })
+    // Conta uma abertura por pessoa por dia; o dono vendo o próprio link não conta. O teto por conexão segura
+    // quem tenta inflar o número trocando o endereço informado.
+    if (!ehODono(req, r.dono) && !excedeu(`rpu-visto:${codigo}`, String(ip || 'ip'), 1, 86_400_000) && !excedeu(`rpu-via:${codigo}`, String(via || 'via'), 200, 3600_000)) contarAbertura(codigo)
+    const [alertas, selo] = await Promise.all([alertasUrgentesDaCidade(r.destino).catch(() => []), seloDoRoteiro(codigo)])
+    const { dono: _dono, ...publico } = r
+    res.set('X-Robots-Tag', 'noindex, nofollow').set('Cache-Control', 'no-store').json({ ...publico, alertas, ...selo })
   } catch (err) {
     log.error('erro ao abrir roteiro público', err, { step: 'v2-rpu' })
     res.status(500).json({ error: 'Erro interno' })
   }
 })
 router.post('/api/app/publico/roteiro/:codigo/usar', limitar('rpu-usar', 30, 3600_000), async (req: Request, res: Response) => {
-  await contarUso(String(req.params.codigo || '').slice(0, 30))
+  try {
+    const codigo = String(req.params.codigo || '').slice(0, 30)
+    const r = await roteiroPublico(codigo)
+    // só conta para roteiro que está no ar, uma vez por pessoa por dia, e nunca o próprio dono
+    if (r && r !== 'despublicado' && !ehODono(req, r.dono) && !excedeu(`rpu-usou:${codigo}`, String(ipDeQuemUsa(req).ip || 'ip'), 1, 86_400_000)) await contarUso(codigo)
+  } catch { /* contar nunca atrapalha quem está usando */ }
   res.json({ ok: true })
+})
+
+// Foto de página pública (viagem compartilhada ou diário) cujo endereço guardado leva o telefone do dono:
+// a Sol busca e entrega, e o telefone nunca aparece para quem vê a página.
+router.get('/api/app/publico/foto/:tipo/:codigo/:id', limitar('foto-publica', 900, 60_000), async (req: Request, res: Response) => {
+  try {
+    const tipo = String(req.params.tipo) as TipoDePagina
+    const codigo = String(req.params.codigo || '').slice(0, 40)
+    const id = String(req.params.id || '').slice(0, 30)
+    if ((tipo !== 'viagem' && tipo !== 'diario') || !/^[a-f0-9]{24}$/.test(id)) { res.status(404).end(); return }
+    let url = fotoOriginal(tipo, codigo, id)
+    if (!url) { // a página não foi aberta há pouco: monta de novo para saber o que ela mostra hoje
+      if (tipo === 'viagem') await viagemPublica(codigo); else await diarioPublico(codigo)
+      url = fotoOriginal(tipo, codigo, id)
+    }
+    if (!url) { res.status(404).end(); return }
+    const r = await fetch(url)
+    if (!r.ok || !r.body) { res.status(404).end(); return }
+    res.set('Content-Type', r.headers.get('content-type') || 'image/jpeg').set('Cache-Control', 'private, max-age=3600').set('X-Robots-Tag', 'noindex, nofollow')
+    const tamanho = r.headers.get('content-length'); if (tamanho) res.set('Content-Length', tamanho)
+    Readable.fromWeb(r.body as any).on('error', () => res.end()).pipe(res)
+  } catch (err) {
+    log.error('erro ao entregar foto pública', err, { step: 'foto-publica' })
+    if (!res.headersSent) res.status(500).end()
+  }
 })
 
 // ─── POST /api/app/reportar ──────────────────────────────────────────────────
@@ -1223,7 +1320,7 @@ router.post('/api/app/presenca', clientAuthMiddleware, async (req: Request, res:
   const lat = num(b.lat, -90, 90)
   const lng = num(b.lng, -180, 180)
   if (b.tipo === 'posicao' && (lat === null || lng === null)) { res.status(400).json({ error: 'Posição inválida' }); return }
-  const texto = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null)
+  const texto = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? cortar(v.trim(), n) : null)
   try {
     const r = await registrarPresenca(phone, {
       tipo: b.tipo, itineraryId: texto(b.itineraryId, 60), lat, lng, precisao: num(b.precisao, 0, 100000),

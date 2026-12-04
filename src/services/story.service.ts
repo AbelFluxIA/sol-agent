@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { pastaDaConta } from './foto-publica.service'
 import fs from 'fs'
 import path from 'path'
 import { createCanvas, loadImage, type Image } from 'canvas'
@@ -182,7 +183,7 @@ export async function generateStoryImage(
 
 // Faz upload da imagem para o Supabase Storage e retorna URL pública
 export async function uploadStoryImage(phone: string, imageBuffer: Buffer): Promise<string | null> {
-  const fileName = `stories/${phone}/${Date.now()}.jpg`
+  const fileName = `stories/${pastaDaConta(phone)}/${Date.now()}.jpg` // sem o telefone no endereço
   try {
     const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${fileName}`, {
       method: 'POST',
