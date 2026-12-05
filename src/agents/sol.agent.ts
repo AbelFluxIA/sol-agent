@@ -738,13 +738,14 @@ export interface PedidoRoteiroApp {
   transporte?: Transporte               // como volta: avião, carro, ônibus ou "local" (mora/está na cidade)
   partida?: { lat: number; lng: number } // posição do celular na hora do pedido (ponto de partida sem hospedagem)
   paradasDoModelo?: string[]             // V2 (RPU): paradas do roteiro público usado como modelo
+  importadoDe?: string                   // V2 (IMP): origem dos lugares importados de um link ou vídeo
 }
 
 export async function criarRoteiroPeloApp(phone: string, p: PedidoRoteiroApp, pago = false): Promise<string> {
   marcarCanal(phone, 'app')
   cancelGuiaReminder(phone)
   const conv = await getOrCreateConversation(phone)
-  guardarExtras(phone, { transporte: p.transporte, partida: p.partida, paradasDoModelo: p.paradasDoModelo })
+  guardarExtras(phone, { transporte: p.transporte, partida: p.partida, paradasDoModelo: p.paradasDoModelo, importadoDe: p.importadoDe })
   const familia = p.quemVai === 'família'
     ? `família com ${p.adultos ?? 2} ${(p.adultos ?? 2) === 1 ? 'adulto' : 'adultos'}${p.criancas ? ` e ${p.criancas} ${p.criancas === 1 ? 'criança' : 'crianças'} (até 12 anos)` : ''}`
     : p.quemVai
@@ -1137,7 +1138,7 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
         orcamento: touristProfile?.match(/or[cç]amento\s+([^|,]+)/i)?.[1]?.trim() ?? null,
         interesses: touristProfile?.match(/interesses[^:]*:\s*([^|]+?)(?:,\s*or[cç]amento|\s*\||$)/i)?.[1]?.split(/\s*,\s*/).filter(Boolean) ?? [],
         gostosDoCadastro: contexto?.gostos ?? [], roteirosAnterioresNoDestino: contexto?.jaFeitos?.length ?? 0, eventosNasDatas: contexto?.eventos?.length ?? 0,
-        partiuDeOndeEstava: !!contexto?.partida, modelo: config.google.model,
+        partiuDeOndeEstava: !!contexto?.partida, modelo: config.google.model, importadoDe: contexto?.importadoDe ?? null,
         cartoesPostais: postais.lista, cartaoPostalIncluido: postais.incluido,
         interessesIncluidosDepois: comInteresses.incluidos,
         conferencia: { paradas: conferido.paradas, ok: conferido.ok, trocadas: conferido.trocadas, reprovadas: conferido.reprovadas ?? [] },

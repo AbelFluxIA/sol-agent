@@ -10,6 +10,7 @@
 import prisma, { getOrCreateConversation, updateConversation } from './database.service'
 import { config } from '../config'
 import { log } from '../logger'
+import { guiaLiberadaAte } from './guia-liberada'
 
 const DIA_MS = 86400000
 const VALIDADE_CREDITO_DIAS = 30
@@ -117,6 +118,9 @@ export async function resgatarDiasGuia(phone: string, dias: number): Promise<{ o
     select: { id: true, arrivalDate: true, departureDate: true },
   })
   if (!viagem?.arrivalDate) return { ok: false, erro: 'O dia de Guia vale para uma viagem com data futura. Crie o roteiro da viagem primeiro.' }
+  // Guia liberada para todos: não gasta crédito em dia que já é grátis
+  const liberada = guiaLiberadaAte(phone)
+  if (liberada && [viagem.arrivalDate, hoje].sort().pop()! <= liberada) return { ok: false, erro: `A Guia Sol está liberada para todo mundo até ${liberada.slice(8, 10)}/${liberada.slice(5, 7)}. Guarde seus dias para uma viagem depois dessa data.` }
 
   const [naViagem, noMes] = await Promise.all([
     prisma.$queryRaw<{ n: number }[]>`select coalesce(sum(dias), 0)::int as n from public.sol_resgates_guia where phone = ${phone} and itinerary_id = ${viagem.id}`,

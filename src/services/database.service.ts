@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client'
 import { formatoDeConversa } from './formato'
 import { log } from '../logger'
 import { canalAtual, type Canal } from './canal.service'
+import { guiaLiberadaAte, liberacaoParada } from './guia-liberada'
 
 // Singleton do Prisma — uma única conexão para toda a aplicação
 // Conexões com o banco: o padrão do Prisma (3 neste servidor de 1 núcleo) virava fila
@@ -77,6 +78,9 @@ export async function getOrCreateConversation(phone: string, name?: string) {
   })
 
   if (!conversation) {
+    // Guia liberada para todo mundo (guia-liberada.service.ts): a conta nova já nasce com a Guia, anotada como cortesia
+    const liberada = liberacaoParada() ? null : guiaLiberadaAte(phone)
+    if (liberada) await prisma.$executeRaw`insert into public.sol_guia_cortesia (phone, ate) values (${phone}, ${liberada}::date) on conflict (phone) do update set ate = excluded.ate`
     conversation = await prisma.conversation.create({
       data: {
         phone,
@@ -84,6 +88,7 @@ export async function getOrCreateConversation(phone: string, name?: string) {
         phase: 1,
         onboardingStep: 0,
         freeCredits: 2,
+        hasCompanion: !!liberada,
         referralCode: generateReferralCode(),
       },
     })
@@ -379,6 +384,7 @@ export async function guiasParaDesligarPorFimDeViagem(): Promise<string[]> {
 }
 
 export async function deactivateExpiredCompanions(): Promise<number> {
+  if (guiaLiberadaAte()) return 0 // Guia liberada para todo mundo: ninguém é desligado por fim de viagem
   const phones = await guiasParaDesligarPorFimDeViagem()
   if (phones.length === 0) return 0
   await prisma.conversation.updateMany({ where: { phone: { in: phones }, hasCompanion: true }, data: { hasCompanion: false } })

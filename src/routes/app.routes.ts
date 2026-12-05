@@ -11,9 +11,11 @@ import { trackOperation } from '../shutdown'
 import { cancelGuiaReminder } from '../services/guia-reminder.service'
 import { estadoDoAlbum, apagarFotoDoAlbum, MENSAGEM_BLOQUEIO } from '../services/album.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
+import { guiaLiberadaAte, darGuiaLiberada } from '../services/guia-liberada.service'
 import { Readable } from 'stream'
 import { fotoOriginal, type TipoDePagina } from '../services/foto-publica.service'
 import { cortar } from '../services/texto-seguro'
+import { lerLink, lerVideo, videoOcupado, lugarIdentificado, lugaresConfirmados, nomeDeLugar, type Leitura } from '../services/importar.service'
 import { albumComLinks, criarLinkDaViagem, desativarLinkDaViagem, viagemPublica } from '../services/viagem-link.service'
 import { criarPedido, textoDoPedido, gerarCodigo, conferirCodigoDetalhado, telefoneDoPedido, pedidoExiste, finalidadeDoPedido, bloqueadoAte } from '../services/login.service'
 import { recomendarDestinos, cidadeDaPosicao } from '../services/sugestoes.service'
@@ -230,6 +232,8 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       lerCadastro(phone),
       consentimentos(phone),
     ])
+    // Guia liberada para todo mundo (dezembro de 2026): quem abre o app já entra com a Guia ligada
+    if (!conv.hasCompanion && guiaLiberadaAte(phone) && (await darGuiaLiberada(phone)).length) conv.hasCompanion = true
 
     res.json({
       name: conv.name,
@@ -245,7 +249,7 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       // Condições comerciais atuais (o app mostra; quem decide é o bot)
       ofertas: {
         gratisDuranteTeste: config.demoFreeMode,
-        guiaPreco: config.demoFreeMode ? 'Grátis durante o teste' : `A partir de R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia`,
+        guiaPreco: guiaLiberadaAte(phone) ? 'Liberada para todos' : config.demoFreeMode ? 'Grátis durante o teste' : `A partir de R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia`,
       },
       regras: config.regras,
       recursos: { fotosLocais: fotosLigadas() },
@@ -463,6 +467,8 @@ router.get('/api/app/roteiro', clientAuthMiddleware, async (req: Request, res: R
       arrivalDate: itinerary.arrivalDate,
       departureDate: itinerary.departureDate,
       rawItinerary: itinerary.rawItinerary ?? null,
+      // V2 (IMP-03): "A partir de <origem>" quando o roteiro nasceu de um link ou vídeo importado
+      importadoDe: await prisma.$queryRaw<{ o: string | null }[]>`select configuracao->>'importadoDe' as o from "Itinerary" where id = ${itinerary.id}`.then(r => r[0]?.o ?? null).catch(() => null),
       avaliacoes: await avaliacoesDoRoteiro(phone, itinerary.id).catch(() => ({})),
     })
   } catch (err) {
@@ -692,6 +698,9 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
   // V2 (RPU-03): "Usar este roteiro" leva as paradas do roteiro público; a conferência é refeita para as datas novas
   // O roteiro-modelo só vale se o pedido for para o mesmo destino dele (quem troca o destino começa do zero)
   const modelo = veV2(phone) && typeof b.modelo === 'string' ? await paradasDoModelo(b.modelo, String(b.destino || '')).catch(() => []) : []
+  // V2 (IMP-03): lugares importados de um link ou vídeo e confirmados pela pessoa entram como lugares desejados;
+  // a Sol organiza e confere cada um para as datas do pedido. Conta na cota como qualquer roteiro (RA-IMP-06).
+  const importacao = veV2(phone) ? lugaresConfirmados(b.importacao) : null
   const pedido: PedidoRoteiroApp = {
     destino: cortar(b.destino.trim(), 80),
     chegada: b.chegada,
@@ -711,7 +720,8 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
     transporte: (['aviao', 'carro', 'onibus', 'local'] as const).find(t => t === b.transporte),
     partida: b.partida && Number.isFinite(Number(b.partida.lat)) && Number.isFinite(Number(b.partida.lng)) && Math.abs(Number(b.partida.lat)) <= 90 && Math.abs(Number(b.partida.lng)) <= 180
       ? { lat: Number(b.partida.lat), lng: Number(b.partida.lng) } : undefined,
-    paradasDoModelo: modelo.length ? modelo : undefined,
+    paradasDoModelo: importacao ? importacao.lugares : modelo.length ? modelo : undefined,
+    importadoDe: importacao?.origem,
   }
   try {
     const antes = (await listItineraries(phone)).length
@@ -885,7 +895,7 @@ router.post('/api/app/cadastro', clientAuthMiddleware, async (req: Request, res:
 const resumoDaExclusao = async (phone: string) => {
   const conv = await prisma.conversation.findUnique({ where: { phone }, select: { hasCompanion: true } })
   const guia = conv ? await estadoDaGuia(phone, conv.hasCompanion) : null
-  return { temConta: !!conv, acessoPago: !!guia?.ativa, acessoPagoAte: guia?.ate ?? null, esperaDias: ESPERA_DIAS, prazoDias: PRAZO_DIAS }
+  return { temConta: !!conv, acessoPago: !!guia?.ativa && !(guia.liberadaAte && !guia.ate), acessoPagoAte: guia?.ate ?? null, esperaDias: ESPERA_DIAS, prazoDias: PRAZO_DIAS }
 }
 
 router.get('/api/app/conta/exclusao', clientAuthMiddleware, async (req: Request, res: Response) => {
@@ -1181,6 +1191,43 @@ router.get('/api/app/publico/criador/:slug', limitar('cri-abrir', 120, 60_000), 
 router.post('/api/app/publico/produto/:id/clique', limitar('cri-clique', 60, 3600_000), async (req: Request, res: Response) => {
   await contarClique(Number(req.params.id) || 0)
   res.json({ ok: true })
+})
+
+// ─── V2 · IMP: importar de vídeo ou link (só a equipe, por enquanto) ─────────
+const FALHA_AO_IMPORTAR: Record<string, { status: number; error: string }> = {
+  link: { status: 400, error: 'Não reconheci esse link. Confira e cole de novo.' },
+  origem: { status: 422, error: 'Ainda não lemos esse tipo de link.' },
+  leitura: { status: 422, error: 'Não consegui abrir essa página. Ela pode exigir login ou estar fora do ar.' },
+  video: { status: 422, error: 'Não consegui ler esse vídeo. Tente um vídeo menor, em MP4.' },
+}
+const limiteDeImportacao = (phone: string) => !estaDesbloqueado(phone) && excedeu('importar', phone, 10, 86400_000)
+function responderLeitura(res: Response, r: Leitura) {
+  if (!r.ok) { const f = FALHA_AO_IMPORTAR[r.motivo]; res.status(f.status).json({ error: f.error, motivo: r.motivo }); return }
+  res.json(r)
+}
+router.post('/api/app/v2/importar/link', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  if (limiteDeImportacao(phone)) { res.status(429).json({ error: 'Você já importou 10 conteúdos hoje. Tente amanhã ou crie o roteiro do zero.', motivo: 'limite' }); return }
+  try { responderLeitura(res, await lerLink(req.body?.link, phone)) }
+  catch (err) { log.error('erro ao importar link', err, { phone, step: 'v2-imp' }); res.status(500).json({ error: 'Não consegui ler agora. Tente de novo em instantes.' }) }
+})
+router.post('/api/app/v2/importar/video', clientAuthMiddleware, exigirV2, limiteDeArquivos(),
+  express.raw({ type: ['video/*', 'application/octet-stream'], limit: '40mb' }),
+  async (req: Request, res: Response) => {
+    const phone = (req as any).clientPhone as string
+    if (!Buffer.isBuffer(req.body) || req.body.length < 2000) { res.status(400).json({ error: 'Vídeo vazio.', motivo: 'video' }); return }
+    if (videoOcupado()) { res.status(429).json({ error: 'Estou lendo outro vídeo agora. Tente de novo em um minuto.', motivo: 'ocupado' }); return }
+    if (limiteDeImportacao(phone)) { res.status(429).json({ error: 'Você já importou 10 conteúdos hoje. Tente amanhã ou crie o roteiro do zero.', motivo: 'limite' }); return }
+    try { responderLeitura(res, await lerVideo(req.body, phone)) }
+    catch (err) { log.error('erro ao importar vídeo', err, { phone, step: 'v2-imp' }); res.status(500).json({ error: 'Não consegui ler agora. Tente de novo em instantes.' }) }
+  })
+// "Não identificado": a pessoa corrige o nome ou a cidade e a Sol confere de novo (IMP-02)
+router.post('/api/app/v2/importar/conferir', clientAuthMiddleware, exigirV2, limitar('importar-conferir', 40, 600_000, true), async (req: Request, res: Response) => {
+  try {
+    const nome = nomeDeLugar(req.body?.nome), cidade = nomeDeLugar(req.body?.cidade, 60)
+    if (!nome) { res.status(400).json({ error: 'Escreva o nome do lugar.' }); return }
+    res.json({ nome, cidade, identificado: await lugarIdentificado(nome, cidade) })
+  } catch (err) { log.error('erro ao conferir lugar importado', err, { step: 'v2-imp' }); res.status(500).json({ error: 'Não consegui conferir agora' }) }
 })
 
 // ─── V2 · DIA: diário da viagem (só a equipe monta e publica, por enquanto) ───

@@ -11,6 +11,7 @@ import prisma, { getOrCreateConversation, updateConversation } from './database.
 import { roteirosDaSemana } from './presenca.service'
 import { config } from '../config'
 import { log } from '../logger'
+import { guiaLiberadaAte } from './guia-liberada'
 
 const API = 'https://api.abacatepay.com/v2'
 // Chave pública da AbacatePay para a assinatura dos webhooks (igual para todas as contas;
@@ -184,7 +185,9 @@ export async function liberarGuia(phone: string, dias: number): Promise<string> 
   const hoje = hojeBrasil()
   const cad = await prisma.$queryRaw<{ guia_ate: Date | null }[]>`select guia_ate from public.sol_cadastro where phone = ${phone}`
   const atual = cad[0]?.guia_ate ? cad[0].guia_ate.toISOString().slice(0, 10) : null
-  const inicio = atual && atual >= hoje ? somarDias(atual, 1) : hoje
+  // Com a Guia liberada para todos, os dias comprados começam a contar depois da liberação (ninguém paga por dia que já é grátis)
+  const liberada = guiaLiberadaAte(phone)
+  const inicio = [hoje, atual && atual >= hoje ? somarDias(atual, 1) : '', liberada ? somarDias(liberada, 1) : ''].sort().pop()!
   const ate = somarDias(inicio, dias - 1)
   await prisma.$executeRaw`
     insert into public.sol_cadastro (phone, guia_ate, atualizado_em) values (${phone}, ${ate}::date, now())

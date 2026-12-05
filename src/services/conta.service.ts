@@ -93,6 +93,7 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   await prisma.$executeRaw`delete from public.sol_roteiros_publicos where phone = ${phone}`
   await prisma.$executeRaw`delete from public.sol_diarios where phone = ${phone}`
   await prisma.$executeRaw`delete from public.sol_equipe where phone = ${phone}`
+  await prisma.$executeRaw`delete from public.sol_guia_cortesia where phone = ${phone}`
   marcarDesbloqueado(phone, false)
   await prisma.$executeRaw`delete from public.sol_criador_produtos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_criadores where phone = ${phone}`.catch(() => {})

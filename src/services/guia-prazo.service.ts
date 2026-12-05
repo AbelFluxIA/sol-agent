@@ -8,6 +8,8 @@ import { config } from '../config'
 import { log } from '../logger'
 import prisma, { saveMessage } from './database.service'
 import { criarAviso } from './avisos.service'
+import { guiaLiberadaAte } from './guia-liberada'
+import { anotarCortesia } from './guia-liberada.service'
 
 const hojeBR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
 const horaBR = () => Number(new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }).slice(0, 2)) % 24
@@ -17,7 +19,8 @@ const diasEntre = (de: string, ate: string) => Math.round((Date.parse(`${ate}T12
 const reais = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`
 const LINK_RENOVAR = '/app/guia?renovar=1'
 
-export interface EstadoDaGuia { ativa: boolean; ate: string | null; diasRestantes: number | null; terminouEm: string | null }
+// liberadaAte: a Guia está liberada para todo mundo até esse dia (guia-liberada.service.ts); o app não oferece compra nem renovação
+export interface EstadoDaGuia { ativa: boolean; ate: string | null; diasRestantes: number | null; terminouEm: string | null; liberadaAte: string | null }
 
 // O que o app mostra: ativa até quando, quantos dias faltam e, se acabou, quando acabou
 export async function estadoDaGuia(phone: string, ativa: boolean): Promise<EstadoDaGuia> {
@@ -25,12 +28,14 @@ export async function estadoDaGuia(phone: string, ativa: boolean): Promise<Estad
   const hoje = hojeBR()
   const ate = iso(r[0]?.guia_ate)
   const valendo = !!ate && ate >= hoje
+  const liberadaAte = guiaLiberadaAte(phone)
   return {
-    ativa: ativa || valendo,
+    liberadaAte,
+    ativa: ativa || valendo || !!liberadaAte,
     ate: valendo ? ate : null,
     diasRestantes: valendo ? diasEntre(hoje, ate!) : null,
     // Só interessa enquanto a pessoa não assinou de novo, e por 30 dias
-    terminouEm: !ativa && !valendo && r[0]?.guia_terminou_em && diasEntre(iso(r[0].guia_terminou_em)!, hoje) <= 30 ? iso(r[0].guia_terminou_em) : null,
+    terminouEm: !ativa && !valendo && !liberadaAte && r[0]?.guia_terminou_em && diasEntre(iso(r[0].guia_terminou_em)!, hoje) <= 30 ? iso(r[0].guia_terminou_em) : null,
   }
 }
 
@@ -67,14 +72,23 @@ async function avisarFimProximo(hoje: string): Promise<void> {
 }
 
 // 3. Prazo vencido: desliga, guarda a data e pergunta se a pessoa quer renovar
+// Com a Guia liberada para todos, o prazo pago que acaba só sai de cena: a Guia continua ligada pela liberação, sem aviso de renovar
 async function encerrarVencidas(hoje: string): Promise<number> {
+  const liberada = guiaLiberadaAte()
   const vencidas = await prisma.$queryRaw<{ phone: string; terminou: Date }[]>`
     with v as (select phone, guia_ate from public.sol_cadastro where guia_ate < ${hoje}::date for update)
     update public.sol_cadastro c set guia_terminou_em = v.guia_ate, guia_ate = null from v where c.phone = v.phone
     returning c.phone, v.guia_ate as terminou`
   if (!vencidas.length) return 0
-  await prisma.conversation.updateMany({ where: { phone: { in: vencidas.map(v => v.phone) } }, data: { hasCompanion: false } })
-  for (const { phone, terminou } of vencidas) {
+  const cortesia = vencidas.filter(v => liberada && guiaLiberadaAte(v.phone))
+  for (const v of cortesia) {
+    await anotarCortesia(v.phone, liberada!)
+    log.info('prazo da guia terminou durante a liberação geral: continua ligada', { phone: v.phone, step: 'guia-prazo', data: { terminou: iso(v.terminou) } })
+  }
+  const desligar = vencidas.filter(v => !cortesia.includes(v))
+  if (!desligar.length) return vencidas.length
+  await prisma.conversation.updateMany({ where: { phone: { in: desligar.map(v => v.phone) } }, data: { hasCompanion: false } })
+  for (const { phone, terminou } of desligar) {
     const fim = iso(terminou)!
     try {
       const conv = await prisma.conversation.findUnique({ where: { phone }, select: { name: true } })
@@ -100,6 +114,6 @@ export async function manterGuiasNoPrazo(): Promise<{ religadas: number; encerra
   const hoje = hojeBR()
   const encerradas = await encerrarVencidas(hoje)
   const religadas = await religarQuemTemPrazo(hoje)
-  await avisarFimProximo(hoje)
+  if (!guiaLiberadaAte()) await avisarFimProximo(hoje) // na liberação geral ninguém é chamado a renovar
   return { religadas, encerradas }
 }
