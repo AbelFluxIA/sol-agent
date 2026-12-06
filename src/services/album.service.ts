@@ -4,7 +4,8 @@
 // do grupo vem do mural ou do roteiro daquelas datas (senão, o mês).
 
 import { config } from '../config'
-import prisma, { phoneVariants, getOrCreateConversation } from './database.service'
+import { phoneVariants, getOrCreateConversation } from './database.service'
+import { viagensDoAlbum, fotosLigadas, esquecerFotoDaViagem } from './viagens.service'
 
 interface FotoAlbum {
   url: string
@@ -17,6 +18,8 @@ export interface GrupoAlbum {
   inicio: string
   fim: string
   fotos: FotoAlbum[]
+  /** Fotos enviadas direto para uma viagem que já aconteceu (RA-VIA-06): o grupo é a própria viagem */
+  viagemId?: number
 }
 
 const DIA_MS = 24 * 60 * 60 * 1000
@@ -53,21 +56,16 @@ export async function getAlbum(phone: string): Promise<{
 }> {
   const phones = phoneVariants(phone)
 
-  const [soltas, murais, conversa] = await Promise.all([
+  // O nome de cada grupo vem da VIAGEM daquelas datas (RA-VIA-04), não do roteiro: excluir o roteiro não muda o álbum
+  const [soltas, murais, viagens, ligadas] = await Promise.all([
     supabaseGet(`customer_photos?phone=in.${lista(phones)}&select=photo_url,created_at&order=created_at.asc`),
     supabaseGet(`photo_murals?phone=in.${lista(phones)}&select=id,share_code,title,created_at`),
-    prisma.conversation.findFirst({ where: { phone: { in: phones } }, select: { id: true } }),
+    viagensDoAlbum(phone).catch(() => []),
+    fotosLigadas(phone).catch(() => new Map<string, number>()),
   ])
   const doMural = murais.length
     ? await supabaseGet(`mural_photos?mural_id=in.${lista(murais.map(m => m.id))}&select=mural_id,photo_url,caption,created_at`)
     : []
-  const viagens = conversa
-    ? await prisma.itinerary.findMany({
-        where: { conversationId: conversa.id, destination: { not: null }, arrivalDate: { not: null } },
-        select: { destination: true, arrivalDate: true, departureDate: true },
-      })
-    : []
-
   // Uma entrada por foto (a mesma foto pode estar nas duas tabelas)
   const tituloDoMural = new Map(murais.map(m => [m.id, m.title as string | null]))
   const fotos = new Map<string, FotoAlbum & { destino: string | null }>()
@@ -83,6 +81,16 @@ export async function getAlbum(phone: string): Promise<{
       data: atual?.data ?? f.created_at,
       destino: destinoDoMural(tituloDoMural.get(f.mural_id) ?? null),
     })
+  }
+
+  // Fotos de viagem que já aconteceu: o grupo é a viagem, com as datas dela (não a data do envio)
+  const daViagem = new Map<number, FotoAlbum[]>()
+  for (const [chave, f] of fotos) {
+    const id = ligadas.get(chave)
+    const v = id ? viagens.find(x => x.id === id) : undefined
+    if (!v) continue
+    daViagem.set(v.id, [...(daViagem.get(v.id) ?? []), { url: f.url, legenda: f.legenda, data: f.data }])
+    fotos.delete(chave)
   }
 
   // Agrupa por proximidade de datas
@@ -101,17 +109,28 @@ export async function getAlbum(phone: string): Promise<{
     const ini = new Date(inicio).getTime() - DIA_MS
     const fi = new Date(fim).getTime() + DIA_MS
     const doRoteiro = viagens.find(v => {
-      const chegada = new Date(`${v.arrivalDate}T00:00:00-03:00`).getTime()
-      const saida = new Date(`${v.departureDate || v.arrivalDate}T23:59:59-03:00`).getTime()
-      return chegada <= fi && saida >= ini
-    })?.destination
+      const chegada = new Date(`${v.chegada}T00:00:00-03:00`).getTime()
+      const saida = new Date(`${v.saida}T23:59:59-03:00`).getTime()
+      return !v.jaAconteceu && chegada <= fi && saida >= ini
+    })?.destino
     return {
       titulo: doMural || doRoteiro || mesDe(new Date(inicio)),
       inicio,
       fim,
       fotos: bloco.map(({ url, legenda, data }) => ({ url, legenda, data })),
     }
-  }).reverse() // viagem mais recente primeiro
+  })
+  for (const [id, lista] of daViagem) {
+    const v = viagens.find(x => x.id === id)!
+    grupos.push({
+      titulo: v.destino,
+      inicio: new Date(`${v.chegada}T12:00:00-03:00`).toISOString(),
+      fim: new Date(`${v.saida}T12:00:00-03:00`).toISOString(),
+      fotos: lista.sort((a, b) => a.data.localeCompare(b.data)),
+      viagemId: id,
+    })
+  }
+  grupos.sort((a, b) => b.inicio.localeCompare(a.inicio)) // viagem mais recente primeiro
 
   // Mural para compartilhar: o que tem mais fotos
   const contagem = new Map<string, number>()
@@ -120,7 +139,7 @@ export async function getAlbum(phone: string): Promise<{
 
   return {
     grupos,
-    total: fotos.size,
+    total: grupos.reduce((n, g) => n + g.fotos.length, 0),
     mural: principal ? { shareCode: principal.share_code, fotos: contagem.get(principal.id) ?? 0 } : null,
   }
 }
@@ -141,18 +160,14 @@ export async function estadoDoAlbum(phone: string): Promise<EstadoAlbum> {
   const conv = await getOrCreateConversation(phone)
   // A viagem que vale é a que está EM ANDAMENTO hoje; sem ela, a próxima; sem ela, a última que passou.
   // (Antes valia o roteiro criado por último: planejar a próxima viagem travava as fotos da viagem de hoje.)
+  // Vale a VIAGEM (RA-VIA-04): ela continua existindo mesmo se a pessoa excluir o roteiro.
   const hojeIso = hojeBrasil()
-  const todos = await prisma.itinerary.findMany({
-    where: { conversationId: conv.id, arrivalDate: { not: null }, rawItinerary: { not: null } },
-    orderBy: { createdAt: 'desc' }, take: 40,
-    select: { destination: true, arrivalDate: true, departureDate: true },
-  })
-  const fim = (x: { arrivalDate: string | null; departureDate: string | null }) => x.departureDate ?? x.arrivalDate ?? ''
-  const it = todos.find(x => x.arrivalDate! <= hojeIso && hojeIso <= fim(x))
-    ?? [...todos].filter(x => x.arrivalDate! > hojeIso).sort((a, b) => a.arrivalDate!.localeCompare(b.arrivalDate!))[0]
-    ?? [...todos].sort((a, b) => fim(b).localeCompare(fim(a)))[0]
+  const todas = (await viagensDoAlbum(conv.phone)).filter(v => !v.jaAconteceu)
+  const v = todas.find(x => x.chegada <= hojeIso && hojeIso <= x.saida)
+    ?? [...todas].filter(x => x.chegada > hojeIso).sort((a, b) => a.chegada.localeCompare(b.chegada))[0]
+    ?? [...todas].sort((a, b) => b.saida.localeCompare(a.saida))[0]
     ?? null
-  const viagem = it?.arrivalDate ? { destino: it.destination, chegada: it.arrivalDate, saida: it.departureDate ?? it.arrivalDate } : null
+  const viagem = v ? { destino: v.destino as string | null, chegada: v.chegada, saida: v.saida } : null
   if (!conv.hasCompanion) return { podeEnviar: false, motivo: 'sem_guia', viagem }
   const hoje = hojeBrasil()
   if (!viagem || hoje < viagem.chegada) return { podeEnviar: false, motivo: 'sem_viagem', viagem }
@@ -177,6 +192,7 @@ export async function apagarFotoDoAlbum(phone: string, url: string): Promise<boo
     ? await supabaseGet(`mural_photos?mural_id=in.${lista(murais.map(m => m.id))}&photo_url=eq.${encodeURIComponent(url)}&select=id`)
     : []
   if (!minhas.length && !noMural.length) return false // não é dela
+  await esquecerFotoDaViagem(phone, url)
   for (const [tabela, linhas] of [['customer_photos', minhas], ['mural_photos', noMural]] as const) {
     if (linhas.length) await fetch(`${config.supabase.url}/rest/v1/${tabela}?id=in.${lista(linhas.map((l: any) => l.id))}`, { method: 'DELETE', headers: h })
   }

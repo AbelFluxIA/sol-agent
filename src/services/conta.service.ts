@@ -93,6 +93,11 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   await prisma.$executeRaw`delete from public.sol_roteiros_publicos where phone = ${phone}`
   await prisma.$executeRaw`delete from public.sol_diarios where phone = ${phone}`
   await prisma.$executeRaw`delete from public.sol_equipe where phone = ${phone}`
+  // Viagens (RA-VIA): viagens, vínculos com roteiros, fotos de viagens passadas e a marca dos roteiros excluídos
+  await prisma.$executeRaw`delete from public.sol_viagem_fotos where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_viagem_roteiros where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_viagens where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_roteiros_excluidos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_guia_cortesia where phone = ${phone}`
   marcarDesbloqueado(phone, false)
   await prisma.$executeRaw`delete from public.sol_criador_produtos where phone = ${phone}`.catch(() => {})

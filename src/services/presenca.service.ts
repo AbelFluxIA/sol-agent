@@ -6,6 +6,7 @@
 // (RLS ligado, só o servidor acessa).
 
 import prisma, { conversaPorTelefone } from './database.service'
+import { excluidosDesde } from './viagens.service'
 
 // 'ia_terceiros': aceite de envio do conteúdo da conversa e das fotos a OpenAI e Google (tela ConsentimentoIA, 26/11)
 export type TipoConsentimento = 'termos' | 'sos' | 'localizacao_viagem' | 'ia_terceiros'
@@ -134,8 +135,10 @@ export async function roteirosDaSemana(phone: string): Promise<{ usados: number;
   const inicio = new Date(Date.UTC(agora.getUTCFullYear(), agora.getUTCMonth(), agora.getUTCDate() - diasDesdeSegunda))
   const renova = new Date(inicio.getTime() + 7 * 86400000)
   const conv = await conversaPorTelefone(phone)
-  const usados = conv
-    ? await prisma.itinerary.count({ where: { conversationId: conv.id, rawItinerary: { not: null }, createdAt: { gte: inicio } } })
-    : 0
-  return { usados, renovaEm: renova.toISOString() }
+  // Roteiro excluído pela pessoa continua contando: o limite é por roteiro GERADO (RA-VIA-05)
+  const [vivos, excluidos] = await Promise.all([
+    conv ? prisma.itinerary.count({ where: { conversationId: conv.id, rawItinerary: { not: null }, createdAt: { gte: inicio } } }) : 0,
+    excluidosDesde(phone, inicio).catch(() => 0),
+  ])
+  return { usados: vivos + excluidos, renovaEm: renova.toISOString() }
 }

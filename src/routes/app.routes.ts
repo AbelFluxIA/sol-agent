@@ -10,6 +10,8 @@ import { transcribeAudio } from '../services/media.service'
 import { trackOperation } from '../shutdown'
 import { cancelGuiaReminder } from '../services/guia-reminder.service'
 import { estadoDoAlbum, apagarFotoDoAlbum, MENSAGEM_BLOQUEIO } from '../services/album.service'
+import { listarViagens, criarViagem, definirPrincipal, removerViagem, excluirRoteiro, removerViagemVazia, viagemDaPessoa, ligarFotoAViagem } from '../services/viagens.service'
+import { saveCustomerPhotoBuffer } from '../services/media.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
 import { guiaLiberadaAte, darGuiaLiberada } from '../services/guia-liberada.service'
 import { Readable } from 'stream'
@@ -61,6 +63,16 @@ function normalizePhone(raw: string): string {
   if (digits.startsWith('55') && digits.length >= 12) return digits
   if (digits.length === 11 || digits.length === 10) return `55${digits}`
   return digits
+}
+
+// Revisor das lojas: o número digitado é o da conta interna ou o número de entrada (com ou sem o 9)?
+// Devolve o código fixo que vale para aquele número, ou null se não é o revisor.
+function codigoDoRevisor(digitado: string): string | null {
+  const r = config.revisor
+  if (!r.phone) return null
+  if (r.code && digitado === r.phone) return r.code
+  if (r.loginPhone && r.loginCode && phoneVariants(r.loginPhone).includes(digitado)) return r.loginCode
+  return null
 }
 
 // Número da sessão → número da conversa no banco (com ou sem o 9). Cache curto
@@ -144,7 +156,7 @@ router.post('/api/app/auth/solicitar-otp', limitar('otp-ip', 10, 3600_000), asyn
   const typed = normalizePhone(rawPhone)
   if (typed.length < 12) { res.status(400).json({ error: 'Telefone inválido' }); return }
   // Revisor das lojas: não manda WhatsApp, o código é fixo
-  if (config.revisor.phone && config.revisor.code && typed === config.revisor.phone) { res.json({ ok: true, hasName: true }); return }
+  if (codigoDoRevisor(typed)) { res.json({ ok: true, hasName: true }); return }
   // Usa o número da conversa que já existe no WhatsApp (com ou sem o 9)
   const phone = await resolvePhone(typed)
   // No máximo 3 códigos por hora para o mesmo número (ninguém é bombardeado)
@@ -173,17 +185,20 @@ router.post('/api/app/auth/verificar-otp', limitar('otp-verificar', 30, 600_000)
   if (!code || (!rawPhone && !pedido)) { res.status(400).json({ error: 'Código obrigatório' }); return }
 
   let phone: string | null = null
+  let codigoRevisor: string | null = null
   if (typeof pedido === 'string' && pedido) {
     if (finalidadeDoPedido(pedido) === 'excluir') { res.status(401).json({ error: 'Este código é da página de exclusão de conta. Toque em "Receber código no WhatsApp" para entrar.' }); return }
     if (!pedidoExiste(pedido)) { log.warn('login: tentou entrar com pedido vencido', { step: 'app-auth', data: { pedido: String(pedido).slice(0, 8) } }); res.status(401).json({ error: 'O pedido expirou. Toque em "Receber código no WhatsApp" de novo.' }); return }
     phone = telefoneDoPedido(pedido)
     if (!phone) { log.warn('login: digitou código, mas a mensagem do WhatsApp ainda não chegou', { step: 'app-auth', data: { pedido: String(pedido).slice(0, 8) } }); res.status(401).json({ error: 'A Sol ainda não recebeu sua mensagem no WhatsApp. Envie a mensagem e espere o código.' }); return }
   } else {
-    phone = await resolvePhone(normalizePhone(String(rawPhone)))
+    phone = normalizePhone(String(rawPhone))
+    // O número de entrada do revisor nunca vira conta: cai sempre na conta interna do revisor
+    codigoRevisor = codigoDoRevisor(phone)
+    phone = codigoRevisor ? config.revisor.phone : await resolvePhone(phone)
   }
 
-  const revisor = !!config.revisor.phone && !!config.revisor.code && phone === config.revisor.phone
-  const resultado = revisor ? (segredoConfere(String(code), config.revisor.code) ? 'ok' : 'errado') : conferirCodigoDetalhado(phone, String(code))
+  const resultado = codigoRevisor ? (segredoConfere(String(code), codigoRevisor) ? 'ok' : 'errado') : conferirCodigoDetalhado(phone, String(code))
   if (resultado !== 'ok') {
     const MOTIVOS: Record<string, string> = { 'sem-codigo': 'não havia código ativo para o número', vencido: 'código vencido (10 min)', errado: 'código errado', bloqueado: 'código errado 5 vezes: código cancelado' }
     log.warn(`login: não entrou (${MOTIVOS[resultado] ?? resultado})`, { phone, step: 'app-auth', data: { motivo: resultado, porPedido: !!pedido } })
@@ -638,12 +653,126 @@ router.post('/api/app/push/sair', clientAuthMiddleware, async (req: Request, res
 router.get('/api/app/roteiros', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
   try {
-    res.json({ roteiros: await listItineraries(phone) })
+    // viagens: a viagem é independente do roteiro (RA-VIA); o app antigo ignora este campo
+    const [roteiros, viagens] = await Promise.all([listItineraries(phone), listarViagens(phone).catch(() => [])])
+    res.json({ roteiros, viagens })
   } catch (err) {
     log.error('erro ao listar roteiros do app', err, { phone, step: 'app-roteiros' })
     res.status(500).json({ error: 'Erro interno' })
   }
 })
+
+// ─── Viagens (RA-VIA-01 a 07) e excluir roteiro ──────────────────────────────
+const ehContaDasLojas = (phone: string) => !!config.revisor.phone && phone === config.revisor.phone
+
+// Exclui um roteiro. As fotos ficam (o álbum é da viagem), a compra fica registrada e o limite da semana não volta.
+router.post('/api/app/roteiros/excluir', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  const id = typeof req.body?.id === 'string' ? cortar(req.body.id, 40) : ''
+  if (!id) { res.status(400).json({ error: 'Roteiro inválido' }); return }
+  if (excedeu('excluir-roteiro', phone, 30, 3600_000)) { res.status(429).json({ error: 'Muitas exclusões seguidas. Espere um pouco.' }); return }
+  try {
+    // Conta de teste das lojas: o roteiro de exemplo precisa continuar lá para o próximo revisor
+    if (ehContaDasLojas(phone)) { res.json({ ok: true, viagemFicou: true }); return }
+    const r = await excluirRoteiro(phone, id)
+    if (r === 'nao-achei') { res.status(404).json({ error: 'Roteiro não encontrado' }); return }
+    if (r === 'gerando') { res.status(409).json({ error: 'Este roteiro ainda está sendo montado. Espere ficar pronto para excluir.' }); return }
+    // Viagem criada só por causa deste roteiro, sem outro roteiro e sem fotos: sai junto
+    let viagemFicou = !!r.viagemId
+    if (r.viagemId && r.roteirosQueFicaram === 0 && r.viagemAutomatica) {
+      const v = await viagemDaPessoa(phone, r.viagemId)
+      const album = v ? await albumComLinks(phone).catch(() => null) : null
+      const de = v ? new Date(`${v.chegada.toISOString().slice(0, 10)}T00:00:00-03:00`).getTime() - 86400000 : 0
+      const ate = v ? new Date(`${v.saida.toISOString().slice(0, 10)}T23:59:59-03:00`).getTime() + 86400000 : 0
+      const temFotos = !album || album.grupos.some(g => Date.parse(g.inicio) <= ate && Date.parse(g.fim) >= de)
+      if (!temFotos) { await removerViagemVazia(r.viagemId); viagemFicou = false }
+    }
+    res.json({ ok: true, viagemFicou })
+  } catch (err) {
+    log.error('erro ao excluir roteiro', err, { phone, step: 'app-excluir-roteiro' })
+    res.status(500).json({ error: 'Não consegui excluir agora. Tente de novo.' })
+  }
+})
+
+// "Nova viagem": cidade e datas, sem roteiro. Com jaAconteceu, serve para montar o álbum de uma viagem passada (RA-VIA-06).
+router.post('/api/app/viagens', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  const b = req.body ?? {}
+  if (typeof b.destino !== 'string' || typeof b.chegada !== 'string' || typeof b.saida !== 'string') { res.status(400).json({ error: 'Confira destino e datas' }); return }
+  if (excedeu('criar-viagem', phone, 20, 3600_000)) { res.status(429).json({ error: 'Muitas viagens criadas em pouco tempo. Espere um pouco.' }); return }
+  try {
+    const barreira = await barreiraDeConta(phone)
+    if (barreira) { res.status(403).json({ error: barreira }); return }
+    const r = await criarViagem(phone, { destino: b.destino, chegada: b.chegada, saida: b.saida, jaAconteceu: b.jaAconteceu === true })
+    if ('erro' in r) { res.status(400).json({ error: r.erro }); return }
+    res.json({ ok: true, id: r.id, nova: r.nova })
+  } catch (err) {
+    log.error('erro ao criar viagem', err, { phone, step: 'app-viagens' })
+    res.status(500).json({ error: 'Não consegui criar a viagem agora' })
+  }
+})
+
+// Roteiro principal de uma viagem com mais de um roteiro (RA-VIA-03)
+router.post('/api/app/viagens/principal', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  const viagemId = Number(req.body?.viagemId)
+  const itineraryId = typeof req.body?.itineraryId === 'string' ? cortar(req.body.itineraryId, 40) : ''
+  try {
+    if (!itineraryId || !(await definirPrincipal(phone, viagemId, itineraryId))) { res.status(404).json({ error: 'Viagem ou roteiro não encontrado' }); return }
+    res.json({ ok: true })
+  } catch (err) {
+    log.error('erro ao definir roteiro principal', err, { phone, step: 'app-viagens' })
+    res.status(500).json({ error: 'Não consegui salvar agora' })
+  }
+})
+
+// Tira uma viagem sem roteiro. As fotos não são apagadas: continuam no álbum.
+router.post('/api/app/viagens/remover', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const r = await removerViagem(phone, Number(req.body?.viagemId))
+    if (r === 'nao-achei') { res.status(404).json({ error: 'Viagem não encontrada' }); return }
+    if (r === 'tem-roteiro') { res.status(409).json({ error: 'Esta viagem tem roteiro. Exclua o roteiro primeiro.' }); return }
+    res.json({ ok: true })
+  } catch (err) {
+    log.error('erro ao remover viagem', err, { phone, step: 'app-viagens' })
+    res.status(500).json({ error: 'Não consegui remover agora' })
+  }
+})
+
+// Foto de uma viagem que já aconteceu (corpo = a imagem). Vai direto para o álbum daquela viagem:
+// não passa pela conversa, não vira story e não entra no mural.
+router.post(
+  '/api/app/viagens/foto',
+  clientAuthMiddleware,
+  limiteDeArquivos(),
+  express.raw({ type: 'image/*', limit: '15mb' }),
+  async (req: Request, res: Response) => {
+    const phone = (req as any).clientPhone as string
+    const foto = req.body
+    if (!Buffer.isBuffer(foto) || foto.length < 500) { res.status(400).json({ error: 'Foto vazia' }); return }
+    const mimeType = String(req.headers['content-type'] || 'image/jpeg').split(';')[0]
+    try {
+      const v = await viagemDaPessoa(phone, Number(req.query.viagem))
+      if (!v) { res.status(404).json({ error: 'Viagem não encontrada' }); return }
+      if (!v.ja_aconteceu) { res.status(409).json({ error: 'Nesta viagem as fotos entram pelo álbum, durante a viagem.' }); return }
+      // Mesma regra do álbum: guardar fotos é recurso da Guia Sol
+      const conv = await getOrCreateConversation(phone)
+      if (!conv.hasCompanion) { res.status(403).json({ error: MENSAGEM_BLOQUEIO.sem_guia, motivo: 'sem_guia' }); return }
+      if (!podeHoje('foto-viagem', phone, 80)) { res.status(429).json({ error: 'Você chegou ao limite de fotos de hoje. Amanhã libera de novo.' }); return }
+      // A data na marca d'água é a da foto (lida pelo app), se cair dentro da viagem; senão, a foto sai sem data
+      const data = typeof req.query.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.data) ? req.query.data : ''
+      const chegada = v.chegada.toISOString().slice(0, 10), saida = v.saida.toISOString().slice(0, 10)
+      const marca = data && data >= chegada && data <= saida ? `${data.slice(8, 10)}/${data.slice(5, 7)}/${data.slice(0, 4)}` : null
+      const { photoUrl } = await saveCustomerPhotoBuffer(conv.phone, foto, mimeType, undefined, marca)
+      await ligarFotoAViagem(conv.phone, v.id, photoUrl)
+      res.json({ ok: true, photoUrl })
+    } catch (err) {
+      log.error('erro ao salvar foto de viagem passada', err, { phone, step: 'app-viagens-foto' })
+      res.status(500).json({ error: 'Erro ao salvar a foto' })
+    }
+  },
+)
 
 // Datas de nascimento recusadas por idade nas últimas 24 h, por referência anônima da conta (não guarda o telefone)
 const tentativasDeIdade = new Map<string, number[]>()

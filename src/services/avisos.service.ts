@@ -87,7 +87,7 @@ export async function avaliarAvisos(phone: string): Promise<void> {
           tipo: 'clima', nivel: grave ? 'urgente' : 'atencao', chave: `inmet:${hoje}:${a.id}`,
           titulo: `Alerta do INMET para ${cidade}: ${a.descricao} (${a.severidade})`,
           texto: `${a.risco}${a.risco && !/[.!]$/.test(a.risco) ? '.' : ''} ${a.instrucao}`.trim().slice(0, 470) + ` Válido até ${a.fim.slice(11, 16) || 'o fim do dia'}. Fonte: INMET.`,
-          link: 'https://alertas2.inmet.gov.br',
+          link: 'https://avisos.inmet.gov.br',
         })
       }
     } catch { /* INMET fora do ar: segue com a previsão */ }

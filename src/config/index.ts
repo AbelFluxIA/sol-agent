@@ -41,9 +41,13 @@ export const config = {
 
   // Conta do revisor das lojas (Apple/Google): número e código fixos, sem WhatsApp.
   // Só existe quando as duas variáveis estão definidas.
+  // loginPhone/loginCode: o par que o revisor digita (decisão D-368). É só uma porta de entrada para a conta
+  // interna acima: nenhuma conta nem mensagem de WhatsApp existe para esse número.
   revisor: {
     phone: (process.env.REVISOR_PHONE || '').replace(/\D/g, ''),
     code: process.env.REVISOR_CODE || '',
+    loginPhone: (process.env.REVISOR_LOGIN_PHONE || '').replace(/\D/g, ''),
+    loginCode: process.env.REVISOR_LOGIN_CODE || '',
   },
 
   // Google Gemini (para gerar roteiros — usa API do Google AI Studio)

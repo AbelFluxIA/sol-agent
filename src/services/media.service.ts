@@ -36,11 +36,13 @@ export async function saveCustomerPhotoBuffer(
   rawBuffer: Buffer,
   mimeType: string,
   whatsappMediaId?: string,
+  // Data que vai na marca d'água: por padrão hoje; foto de viagem passada leva a data da foto, ou nenhuma (null)
+  dataDaMarca?: string | null,
 ): Promise<{ photoUrl: string; buffer: Buffer; mimeType: string }> {
   // Aplica marca d'água da Sol antes de salvar
   let buffer = rawBuffer
   let tipo = mimeType
-  const today = new Date().toLocaleDateString('pt-BR')
+  const today = dataDaMarca === undefined ? new Date().toLocaleDateString('pt-BR') : dataDaMarca ?? undefined
   try {
     buffer = await watermarkImage(rawBuffer, today)
     tipo = 'image/jpeg' // watermark sempre retorna JPEG
