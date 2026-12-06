@@ -7,6 +7,7 @@
 // 4. A pessoa cola o código no app, que confere pelo pedido.
 // Tudo em memória, com validade curta.
 
+import crypto from 'crypto'
 import { resolvePhone } from './database.service'
 import { sendMessage } from './whatsapp.service'
 import { log } from '../logger'
@@ -43,7 +44,7 @@ setInterval(() => {
 export function criarPedido(finalidade: Finalidade = 'entrar'): string {
   if (pedidos.size >= 50_000) return ''
   let id = ''
-  do { id = Array.from({ length: 6 }, () => LETRAS[Math.floor(Math.random() * LETRAS.length)]).join('') } while (pedidos.has(id))
+  do { id = Array.from({ length: 6 }, () => LETRAS[crypto.randomInt(LETRAS.length)]).join('') } while (pedidos.has(id))
   pedidos.set(id, { criadoEm: Date.now(), finalidade })
   return id
 }
@@ -53,7 +54,7 @@ export const textoDoPedido = (pedido: string, finalidade: Finalidade = 'entrar')
 
 // Gera (ou troca) o código de 6 dígitos de um número. Nunca dois ao mesmo tempo.
 export function gerarCodigo(phone: string): string {
-  const code = String(Math.floor(100000 + Math.random() * 900000))
+  const code = String(crypto.randomInt(100000, 1000000)) // sorteio do sistema (crypto), não previsível
   codigos.set(phone, { code, expiraEm: Date.now() + VALIDADE_CODIGO_MS, tentativas: 0 })
   return code
 }

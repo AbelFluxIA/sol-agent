@@ -7,6 +7,7 @@
 // Se o texto não tiver paradas reconhecíveis (roteiro antigo ou livre), quem chama usa a
 // função antiga. Guarda o arquivo no mesmo lugar (travel-pdfs) e a mesma linha em
 // generated_itineraries, então o link público /r/código continua igual.
+import { randomBytes } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
@@ -220,7 +221,8 @@ export async function gerarPdfLocal(o: { travelerName: string; destination: stri
   const titulo = `Roteiro para ${o.destination}`
   const bytes = await montarPdf({ titulo, destino: o.destination, viajante: o.travelerName, texto: o.itineraryText })
   if (!bytes) return null
-  const arquivo = `roteiro-${slug(o.travelerName)}-${Date.now()}.pdf`
+  // O endereço do PDF é público: o final aleatório impede adivinhar o arquivo pelo nome da pessoa e pela hora
+  const arquivo = `roteiro-${slug(o.travelerName)}-${Date.now()}-${randomBytes(6).toString('hex')}.pdf`
   const r = await fetch(`${config.supabase.url}/storage/v1/object/travel-pdfs/${arquivo}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.supabase.serviceKey}`, 'Content-Type': 'application/pdf', 'x-upsert': 'false' },

@@ -39,7 +39,7 @@ import { pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, reti
 import { meuDiario, salvarDiario, pedirPublicacao, despublicarDiario, diarioPublico } from '../services/diario.service'
 import { contarAbertura, contarUso, despublicarRoteiro, meusRoteirosPublicados, paradasDoModelo, publicarRoteiro, roteiroPublico } from '../services/rpu.service'
 import { log } from '../logger'
-import { excedeu, limitar, limiteGeral, limiteDeArquivos, podeHoje, segredoConfere } from '../middleware/limites'
+import { contar, excedeu, limitar, limiteGeral, limiteDeArquivos, marcar, podeHoje, segredoConfere } from '../middleware/limites'
 import { pedirExclusao, cancelarExclusao, exclusaoPedidaEm, ESPERA_DIAS, PRAZO_DIAS } from '../services/exclusao.service'
 import { criarCompra, gerarPix, gerarCheckout, lerPagamento, conferirNaAbacate, precoDoRoteiro, precoUnitario, diasDaViagem, type TipoCompra } from '../services/pagamento.service'
 import { confirmarPagamento } from '../services/pagamento-entrega.service'
@@ -93,7 +93,7 @@ function ehODono(req: Request, dono: string): boolean {
   const auth = req.headers.authorization
   if (!auth?.startsWith('Bearer ')) return false
   try {
-    const p = jwt.verify(auth.slice(7), JWT_SECRET) as { phone?: string; uso?: string }
+    const p = jwt.verify(auth.slice(7), JWT_SECRET, { algorithms: ['HS256'] }) as { phone?: string; uso?: string }
     return !p.uso && !!p.phone && phoneVariants(p.phone).includes(dono)
   } catch { return false }
 }
@@ -106,7 +106,7 @@ export function clientAuthMiddleware(req: Request, res: Response, next: NextFunc
   }
   let payload: { phone: string; name: string; iat?: number; uso?: string }
   try {
-    payload = jwt.verify(auth.slice(7), JWT_SECRET) as typeof payload
+    payload = jwt.verify(auth.slice(7), JWT_SECRET, { algorithms: ['HS256'] }) as typeof payload
   } catch {
     res.status(401).json({ error: 'Token inválido ou expirado' })
     return
@@ -199,6 +199,18 @@ router.post('/api/app/auth/verificar-otp', limitar('otp-verificar', 30, 600_000)
     phone = codigoRevisor ? config.revisor.phone : await resolvePhone(phone)
   }
 
+  // Conta do avaliador das lojas: o código é fixo, então a trava é por quem tenta. 5 erros do mesmo endereço fecham
+  // a entrada dele por 5 horas; 2.000 erros no dia, somando todos os endereços, fecham a entrada até a janela andar
+  // (adivinhar 1 em 1 milhão a 2.000 por dia leva mais de um ano; e fechar a entrada de propósito exige dezenas de endereços).
+  if (codigoRevisor) {
+    const ip = String(req.ip || 'ip')
+    if (contar('revisor-erro-ip', ip, 5 * 3600_000) >= 5 || contar('revisor-erro', 'todos', 86400_000) >= 2000) {
+      log.warn('login do avaliador: tentativas demais, entrada fechada por um tempo', { step: 'app-auth' })
+      res.status(429).json({ error: 'Muitas tentativas. Espere um pouco e tente de novo.' })
+      return
+    }
+    if (!segredoConfere(String(code), codigoRevisor)) { marcar('revisor-erro-ip', ip); marcar('revisor-erro', 'todos') }
+  }
   const resultado = codigoRevisor ? (segredoConfere(String(code), codigoRevisor) ? 'ok' : 'errado') : conferirCodigoDetalhado(phone, String(code))
   if (resultado !== 'ok') {
     const MOTIVOS: Record<string, string> = { 'sem-codigo': 'não havia código ativo para o número', vencido: 'código vencido (10 min)', errado: 'código errado', bloqueado: 'código errado 5 vezes: código cancelado' }
@@ -226,7 +238,7 @@ router.post('/api/app/erro-cliente', limitar('erro-cliente', 20, 3600_000), (req
   let phone: string | undefined
   try {
     const auth = req.headers.authorization
-    if (auth?.startsWith('Bearer ')) phone = (jwt.verify(auth.slice(7), JWT_SECRET) as { phone: string }).phone
+    if (auth?.startsWith('Bearer ')) phone = (jwt.verify(auth.slice(7), JWT_SECRET, { algorithms: ['HS256'] }) as { phone: string }).phone
   } catch { /* sem sessão válida: registra sem número */ }
   log.warn(`erro no app: ${txt(b.mensagem, 300) ?? 'sem mensagem'}`, {
     phone, step: 'app-cliente',
@@ -873,6 +885,8 @@ router.post('/api/app/traduzir', clientAuthMiddleware, async (req: Request, res:
   const { texto, para, de } = req.body ?? {}
   if (typeof texto !== 'string' || !texto.trim() || texto.length > 2000) { res.status(400).json({ error: 'Texto vazio ou longo demais' }); return }
   if (typeof para !== 'string' || !IDIOMAS[para]) { res.status(400).json({ error: 'Idioma não suportado' }); return }
+  // RA-TRA-01: o tradutor é recurso da Guia Sol. A regra vale aqui, não só na tela do app.
+  if (!(await getOrCreateConversation(phone)).hasCompanion) { res.status(403).json({ error: 'O tradutor é um recurso da Guia Sol.', motivo: 'sem_guia' }); return }
   if (!podeHoje('traduzir', phone, config.regras.tradutorMensagensDia)) { res.status(429).json({ error: `Limite de ${config.regras.tradutorMensagensDia} traduções por dia. Amanhã libera de novo.` }); return }
   try {
     res.json(await traduzir(texto.trim(), para, typeof de === 'string' ? de : undefined))
@@ -1084,7 +1098,7 @@ router.post('/api/app/publico/exclusao/validar', limitar('exclusao-validar-ip', 
 router.post('/api/app/publico/exclusao/confirmar', limitar('exclusao-confirmar-ip', 20, 3600_000), async (req: Request, res: Response) => {
   let phone: string
   try {
-    const p = jwt.verify(String(req.body?.token ?? ''), JWT_SECRET) as { phone: string; uso?: string }
+    const p = jwt.verify(String(req.body?.token ?? ''), JWT_SECRET, { algorithms: ['HS256'] }) as { phone: string; uso?: string }
     if (p.uso !== 'exclusao') throw new Error('uso')
     phone = p.phone
   } catch { res.status(401).json({ error: 'A confirmação expirou. Comece de novo.' }); return }
@@ -1316,7 +1330,7 @@ router.get('/api/app/publico/criador/:slug', limitar('cri-abrir', 120, 60_000), 
   try {
     let menor = false
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
-    if (token) { try { const { phone } = jwt.verify(token, config.jwtSecret) as { phone?: string }; if (phone) { const c = await lerCadastro(phone); menor = !!c.nascimento && idadeEm(c.nascimento) < 18 } } catch { /* visitante sem sessão válida */ } }
+    if (token) { try { const { phone } = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }) as { phone?: string }; if (phone) { const c = await lerCadastro(phone); menor = !!c.nascimento && idadeEm(c.nascimento) < 18 } } catch { /* visitante sem sessão válida */ } }
     const v = await vitrinePublica(String(req.params.slug || '').slice(0, 40), menor)
     if (!v) { res.status(404).json({ error: 'Página não encontrada' }); return }
     res.set('X-Robots-Tag', 'noindex, nofollow').json(v)
@@ -1575,7 +1589,7 @@ router.post('/api/app/publico/site/evento', express.text({ type: ['text/plain', 
   } catch { /* evento malformado: ignora */ }
 })
 
-router.get('/api/app/publico/viagem/:codigo', async (req: Request, res: Response) => {
+router.get('/api/app/publico/viagem/:codigo', limitar('via-abrir', 120, 60_000), async (req: Request, res: Response) => {
   try {
     const v = await viagemPublica(String(req.params.codigo))
     if (!v) { res.status(404).json({ error: 'Link não encontrado' }); return }

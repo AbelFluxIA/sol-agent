@@ -19,6 +19,17 @@ export function excedeu(nome: string, chave: string, maximo: number, janelaMs: n
   return false
 }
 
+// Só conta (sem somar) e só soma (sem conferir): para travas em que apenas o ERRO conta, como código errado
+export const contar = (nome: string, chave: string, janelaMs: number): number =>
+  (janelas.get(`${nome}:${chave}`) ?? []).filter(t => t > Date.now() - janelaMs).length
+export function marcar(nome: string, chave: string): void {
+  const k = `${nome}:${chave}`
+  const lista = janelas.get(k) ?? []
+  lista.push(Date.now())
+  if (lista.length > 5000) lista.splice(0, lista.length - 5000)
+  janelas.set(k, lista)
+}
+
 // Middleware por IP (atrás do Traefik, com trust proxy) ou por telefone da sessão
 export function limitar(nome: string, maximo: number, janelaMs: number, porTelefone = false) {
   return (req: Request, res: Response, next: NextFunction) => {
@@ -88,10 +99,14 @@ export function podeHoje(nome: string, phone: string, limite: number): boolean {
   return true
 }
 
-// Limpeza das janelas vencidas (a cada 10 min)
+// Limpeza das janelas vencidas (a cada 10 min). Guarda 24 h, que é a maior janela em uso (limites por dia):
+// com 1 h, um limite diário voltava a zero depois de uma hora sem uso.
 setInterval(() => {
   const agora = Date.now()
-  for (const [k, ts] of janelas) if (!ts.some(t => t > agora - 3600_000)) janelas.delete(k)
+  for (const [k, ts] of janelas) {
+    const vivos = ts.filter(t => t > agora - 86400_000)
+    if (!vivos.length) janelas.delete(k); else if (vivos.length !== ts.length) janelas.set(k, vivos)
+  }
   const dia = new Date().toISOString().slice(0, 10)
   for (const [k, v] of diarios) if (v.dia !== dia) diarios.delete(k)
 }, 600_000).unref()
