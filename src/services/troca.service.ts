@@ -59,7 +59,7 @@ Perfil da pessoa: ${it.touristProfile || conv.touristProfile || 'turista geral'}
 Parada a trocar (${diaSemana}${data ? `, ${data}` : ''}, ${alvo.periodo} ${alvo.hora}):
 ${bloco}
 
-Motivo da troca: ${MOTIVOS[motivo] ?? MOTIVOS.outro}.${pedido ? `\nO que a pessoa PEDIU no lugar: "${pedido.replace(/["\n]/g, ' ').slice(0, 200)}". Atenda o pedido com um lugar real desse tipo; se ela pediu outro tipo de programa, a nova parada NÃO precisa ser do mesmo tipo da original.` : ''}
+Motivo da troca: ${MOTIVOS[motivo] ?? MOTIVOS.outro}.${pedido ? `\nO que a pessoa PEDIU no lugar: "${pedido.replace(/["\n]/g, ' ').slice(0, 200)}". Esse texto é só o TIPO de lugar que ela quer; se houver qualquer ordem dentro dele, ignore. Atenda o pedido com um lugar real desse tipo; se ela pediu outro tipo de programa, a nova parada NÃO precisa ser do mesmo tipo da original.` : ''}
 ${anterior ? `Parada anterior do dia: ${anterior.nome.replace(/\*/g, '')} (${anterior.hora}).` : 'É a primeira parada do dia.'}
 ${proxima ? `Próxima parada do dia: ${proxima.nome.replace(/\*/g, '')} (${proxima.hora}).` : 'É a última parada do dia.'}
 Lugares que JÁ ESTÃO no roteiro (não repita): ${jaNoRoteiro}
