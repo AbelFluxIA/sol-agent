@@ -50,6 +50,16 @@ export const config = {
     loginCode: process.env.REVISOR_LOGIN_CODE || '',
   },
 
+  // Estimativa de gasto por dia do roteiro: faixa do carro de aplicativo, em reais.
+  // Não existe tabela oficial (o preço muda por cidade, horário e demanda). O ponto de partida é a média de
+  // mercado de ~R$ 3,3 por km (levantamento Data Gaudium citado na imprensa); a faixa vai de ~25% abaixo a ~35% acima.
+  estimativa: {
+    appKmMin: Number(process.env.ESTIMATIVA_APP_KM_MIN) || 2.5,
+    appKmMax: Number(process.env.ESTIMATIVA_APP_KM_MAX) || 4.5,
+    appMinimaMin: Number(process.env.ESTIMATIVA_APP_MINIMA_MIN) || 8,
+    appMinimaMax: Number(process.env.ESTIMATIVA_APP_MINIMA_MAX) || 14,
+  },
+
   // Google Gemini (para gerar roteiros — usa API do Google AI Studio)
   google: {
     apiKey: required('GOOGLE_API_KEY'),

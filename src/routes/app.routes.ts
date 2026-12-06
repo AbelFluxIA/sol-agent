@@ -11,6 +11,7 @@ import { trackOperation } from '../shutdown'
 import { cancelGuiaReminder } from '../services/guia-reminder.service'
 import { estadoDoAlbum, apagarFotoDoAlbum, MENSAGEM_BLOQUEIO } from '../services/album.service'
 import { listarViagens, criarViagem, definirPrincipal, removerViagem, excluirRoteiro, removerViagemVazia, viagemDaPessoa, ligarFotoAViagem } from '../services/viagens.service'
+import { estimarGastos } from '../services/estimativa.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
 import { guiaLiberadaAte, darGuiaLiberada } from '../services/guia-liberada.service'
@@ -485,6 +486,10 @@ router.get('/api/app/roteiro', clientAuthMiddleware, async (req: Request, res: R
       // V2 (IMP-03): "A partir de <origem>" quando o roteiro nasceu de um link ou vídeo importado
       importadoDe: await prisma.$queryRaw<{ o: string | null }[]>`select configuracao->>'importadoDe' as o from "Itinerary" where id = ${itinerary.id}`.then(r => r[0]?.o ?? null).catch(() => null),
       avaliacoes: await avaliacoesDoRoteiro(phone, itinerary.id).catch(() => ({})),
+      // Estimativa de gasto por dia, calculada do próprio texto (custos por parada e trechos de carro). Sempre estimativa.
+      estimativa: await prisma.$queryRaw<{ t: string | null }[]>`select configuracao->>'transporte' as t from "Itinerary" where id = ${itinerary.id}`
+        .then(r => r[0]?.t ?? null).catch(() => null)
+        .then(transporte => { try { return estimarGastos(itinerary.rawItinerary, itinerary.groupType, transporte) } catch (e) { log.warn('estimativa de gastos falhou', { phone, step: 'app-roteiro', data: { error: (e as Error).message } }); return null } }),
     })
   } catch (err) {
     log.error('erro ao buscar roteiro do app', err, { phone, step: 'app-roteiro' })
