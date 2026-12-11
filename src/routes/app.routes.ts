@@ -277,7 +277,7 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       // Condições comerciais atuais (o app mostra; quem decide é o bot)
       ofertas: {
         gratisDuranteTeste: config.demoFreeMode,
-        guiaPreco: guiaLiberadaAte(phone) ? 'Liberada para todos' : config.demoFreeMode ? 'Grátis durante o teste' : `A partir de R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia`,
+        guiaPreco: guiaLiberadaAte(phone) ? 'Liberada para todos' : config.demoFreeMode ? 'Período grátis' : `A partir de R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia`,
       },
       regras: config.regras,
       recursos: { fotosLocais: fotosLigadas() },
