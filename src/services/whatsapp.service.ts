@@ -233,7 +233,12 @@ export async function sendHumanComBotoes(phone: string, text: string, botoes: st
   const titulos = botoes.filter(b => b.length <= 20).slice(0, 3)
   const parts = humanSplit(text)
   const ultima = parts[parts.length - 1] ?? ''
-  if (process.env.BOTOES_WHATSAPP !== 'true' || titulos.length === 0 || !ultima || ultima.length > 1024) {
+  // BOTOES_WHATSAPP: "true" liga para todos; "equipe" liga só para os números da equipe (para testar antes); o resto desliga
+  const modo = process.env.BOTOES_WHATSAPP
+  const limpo = phone.replace(/\D/g, '')
+  const semNono = (n: string) => (n.length === 13 && n.startsWith('55') ? n.slice(0, 4) + n.slice(5) : n)
+  const ligado = modo === 'true' || (modo === 'equipe' && config.adminPhones.some(a => a === limpo || semNono(a) === semNono(limpo)))
+  if (!ligado || titulos.length === 0 || !ultima || ultima.length > 1024) {
     await sendHuman(phone, text)
     return
   }
