@@ -226,6 +226,29 @@ export async function sendInteractiveButtons(
   }
 }
 
+// Resposta com botões prontos (RA-SOL-10h): as primeiras partes vão como texto e a última leva os botões de
+// resposta rápida do WhatsApp (até 3, título de até 20 letras, texto de até 1.024). Fora desses limites, com o
+// recurso desligado ou se o WhatsApp recusar, a resposta sai inteira como texto comum.
+export async function sendHumanComBotoes(phone: string, text: string, botoes: string[]): Promise<void> {
+  const titulos = botoes.filter(b => b.length <= 20).slice(0, 3)
+  const parts = humanSplit(text)
+  const ultima = parts[parts.length - 1] ?? ''
+  if (process.env.BOTOES_WHATSAPP !== 'true' || titulos.length === 0 || !ultima || ultima.length > 1024) {
+    await sendHuman(phone, text)
+    return
+  }
+  for (const part of parts.slice(0, -1)) {
+    await sleep(Math.min(Math.max(part.length * 28, 700), 3200))
+    await sendMessage(phone, part)
+  }
+  await sleep(Math.min(Math.max(ultima.length * 28, 700), 3200))
+  try {
+    await sendInteractiveButtons(phone, formatoDeConversa(ultima), titulos.map((title, i) => ({ id: `bp_${i}`, title })))
+  } catch {
+    await sendMessage(phone, ultima)
+  }
+}
+
 // Envia imagem via URL pública com legenda
 export async function sendImage(phone: string, imageUrl: string, caption: string): Promise<void> {
   const cleanPhone = phone.replace(/\D/g, '')

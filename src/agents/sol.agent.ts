@@ -32,12 +32,13 @@ import prisma from '../services/database.service'
 import { trocarAtividade } from '../services/troca.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
 import { cidadeDaPosicao } from '../services/sugestoes.service'
-import { sendWithTyping, sendHuman, sendCtaButton, sendInteractiveButtons, sendImage } from '../services/whatsapp.service'
+import { sendWithTyping, sendHuman, sendHumanComBotoes, sendCtaButton, sendInteractiveButtons, sendImage } from '../services/whatsapp.service'
 import { guardarExtras, lerExtras, montarContexto, type Transporte } from '../services/roteiro-contexto.service'
 import { estaDesbloqueado } from '../services/equipe-estado'
 import { conferirRoteiro, reforcarNegocios, cabeNoHorarioEscrito, garantirImperdiveis, garantirInteresses } from '../services/verificacao.service'
 import { avisosParaConversa } from '../services/avisos.service'
 import { formatoDeConversa } from '../services/formato'
+import { separarBotoes, guardarBotoes, esquecerBotoes } from '../services/botoes-prontos'
 import { acertarReferenciasDeTrajeto, ordenarEAcertarPeriodos, tirarEnchimento, ajustarHorarios, fecharTempos, garantirIdaParaEmbarque, cortarDepoisDaVolta, minutos as minutosDaHora, lerParadas as lerParadasDoTexto } from '../services/roteiro-texto'
 import { geocodeDestination } from '../services/weather.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
@@ -87,9 +88,15 @@ const formatarData = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.
 // WhatsApp) e só envia pelo WhatsApp quando a pessoa está lá.
 async function responder(phone: string, channel: Canal, textoBruto: string, atraso = 800): Promise<string> {
   // No app baixado da loja a conversa não cita preço, compra nem Pix (D-393)
-  const texto = channel === 'app' && estaNoAppDeLoja(phone) ? semVendaNaResposta(textoBruto) || 'Feito!' : textoBruto
+  // A linha "[BOTOES: ...]" (botões prontos, RA-SOL-10) sai do texto e vira botões de verdade
+  const { texto: semMarca, botoes } = separarBotoes(textoBruto)
+  const texto = channel === 'app' && estaNoAppDeLoja(phone) ? semVendaNaResposta(semMarca) || 'Feito!' : semMarca
   await saveMessage(phone, 'assistant', texto)
-  if (channel === 'whatsapp') await sendWithTyping(phone, texto, atraso)
+  if (botoes.length) guardarBotoes(phone, botoes.map(t => ({ texto: t })))
+  if (channel === 'whatsapp') {
+    if (botoes.length) await sendHumanComBotoes(phone, texto, botoes)
+    else await sendWithTyping(phone, texto, atraso)
+  }
   return texto
 }
 
@@ -381,6 +388,7 @@ export async function processMessage(
   channel: Canal = 'whatsapp',
   extras: { posicao?: { lat: number; lng: number } } = {},
 ): Promise<string | void> {
+  esquecerBotoes(phone) // os botões da resposta anterior não valem para esta
   const alfinete = userMessage.match(/\[LOCALIZAÇÃO:\s*lat=(-?\d+(?:\.\d+)?),\s*lng=(-?\d+(?:\.\d+)?)\]/)
   const posicaoDaMensagem = extras.posicao ?? (alfinete ? { lat: Number(alfinete[1]), lng: Number(alfinete[2]) } : null)
   if (posicaoDaMensagem) await lembrarPosicao(phone, posicaoDaMensagem.lat, posicaoDaMensagem.lng).catch(() => { /* segue sem a posição */ })
@@ -525,12 +533,17 @@ export async function processMessage(
     } else if (toolName === 'reenviar_roteiro') {
       toolReply = await handleReenviarRoteiro(phone, channel)
     }
+    // Depois de mexer no roteiro, o botão abre a tela alterada (RA-SOL-11a)
+    if (toolName === 'trocar_parada' && toolReply && /^Pronto, troquei/.test(toolReply)) {
+      guardarBotoes(phone, [{ texto: 'Abrir o roteiro', tela: '/app/roteiro' }, { texto: 'Trocar outra parada' }, { texto: 'Próxima parada' }])
+    }
     if (channel === 'app') return toolReply ?? 'Feito!'
     return
   }
 
   // 6. Se é resposta de texto normal
-  let replyText = message?.content ? formatoDeConversa(dedupeRepeatedMessage(message.content)) : message?.content
+  const comBotoes = separarBotoes(message?.content ?? '')
+  let replyText = comBotoes.texto ? formatoDeConversa(dedupeRepeatedMessage(comBotoes.texto)) : comBotoes.texto
   if (replyText) {
     // Última barreira: a resposta não sai com as regras internas, com código de programação ou com link de fora
     const conferida = conferirResposta(replyText)
@@ -548,7 +561,11 @@ export async function processMessage(
 
   // 7. Salva resposta e envia humanizado (quebrado em partes naturais)
   await saveMessage(phone, 'assistant', replyText)
-  if (channel === 'whatsapp') await sendHuman(phone, replyText)
+  if (comBotoes.botoes.length) guardarBotoes(phone, comBotoes.botoes.map(t => ({ texto: t })))
+  if (channel === 'whatsapp') {
+    if (comBotoes.botoes.length) await sendHumanComBotoes(phone, replyText, comBotoes.botoes)
+    else await sendHuman(phone, replyText)
+  }
 
   // 8. Atualiza fase se necessário
   await updatePhaseFromResponse(phone, replyText, conversation.phase)

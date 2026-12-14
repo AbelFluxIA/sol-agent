@@ -234,8 +234,12 @@ router.post('/webhook/whatsapp', async (req: Request, res: Response) => {
         const titulo = buttonReply.title || (aceitou ? 'Sim, quero! 🚀' : 'Não, eu me viro')
         const { resultado } = await responderOfertaGuia(phone, aceitou, 'whatsapp', titulo)
         if (resultado !== 'ja_ativa') await sendPhotoRequest(phone)
+        return
       }
-      return
+      // Botão pronto da conversa (RA-SOL-10): o texto do botão entra como mensagem da pessoa
+      const titulo = typeof buttonReply.title === 'string' ? buttonReply.title.trim() : ''
+      if (typeof buttonId !== 'string' || !buttonId.startsWith('bp_') || !titulo) return
+      text = titulo
     } else {
       log.warn('tipo de mensagem não suportado', { phone, data: { type } })
       return

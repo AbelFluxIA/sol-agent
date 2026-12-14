@@ -1,5 +1,6 @@
 import express, { Router, Request, Response, NextFunction } from 'express'
 import { formatoDeConversa } from '../services/formato'
+import { pegarBotoes, botoesDeEntrada } from '../services/botoes-prontos'
 import jwt from 'jsonwebtoken'
 import { getOrCreateConversation, getLatestItinerary, getAccountStats, getRecentMessages, updateConversation, resolvePhone, listItineraries, getItineraryForPhone, updateItinerary, phoneVariants } from '../services/database.service'
 import { sendWithTyping } from '../services/whatsapp.service'
@@ -363,12 +364,14 @@ router.get('/api/app/chat/historico', clientAuthMiddleware, async (req: Request,
   try {
     const messages = await getRecentMessages(phone, 50)
     const filtered = messages.filter((m: any) => m.role !== 'system')
+    // Botões de entrada da conversa, pelo momento da pessoa (RA-SOL-10a)
+    const entrada = await botoesDeEntrada(phone)
     // No app baixado da loja, a conversa antiga também aparece sem preço, Pix e link de pagamento (D-393)
     if (appDeLojaDoPedido(req)) {
-      res.json({ messages: filtered.map((m: any) => (m.role === 'assistant' ? { ...m, content: semVendaNaResposta(String(m.content ?? '')) } : m)).filter((m: any) => String(m.content ?? '').trim()) })
+      res.json({ messages: filtered.map((m: any) => (m.role === 'assistant' ? { ...m, content: semVendaNaResposta(String(m.content ?? '')) } : m)).filter((m: any) => String(m.content ?? '').trim()) , entrada })
       return
     }
-    res.json({ messages: filtered })
+    res.json({ messages: filtered, entrada })
   } catch (err) {
     log.error('erro ao buscar histórico do chat', err, { phone, step: 'app-chat' })
     res.status(500).json({ error: 'Erro interno' })
@@ -406,7 +409,7 @@ router.post('/api/app/chat', clientAuthMiddleware, exigirAceiteDeIa, async (req:
     const lat = Number(req.body?.posicao?.lat), lng = Number(req.body?.posicao?.lng)
     const posicao = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0) ? { lat, lng } : undefined
     const reply = await processMessage(phone, message.trim(), 'app', { posicao })
-    res.json({ reply: formatoDeConversa(reply ?? 'Tudo certo!') })
+    res.json({ reply: formatoDeConversa(reply ?? 'Tudo certo!'), botoes: pegarBotoes(phone) })
   } catch (err) {
     log.error('erro no chat do app', err, { phone, step: 'app-chat' })
     res.status(500).json({ error: 'Erro ao processar mensagem' })
@@ -432,7 +435,7 @@ router.post(
       if (!texto) { res.json({ texto: '', reply: 'Não consegui entender o áudio. Pode gravar de novo?' }); return }
       cancelGuiaReminder(phone)
       const reply = await processMessage(phone, texto, 'app')
-      res.json({ texto, reply: formatoDeConversa(reply ?? 'Tudo certo!') })
+      res.json({ texto, reply: formatoDeConversa(reply ?? 'Tudo certo!'), botoes: pegarBotoes(phone) })
     } catch (err) {
       log.error('erro no áudio do app', err, { phone, step: 'app-audio' })
       res.status(500).json({ error: 'Erro ao processar o áudio' })
