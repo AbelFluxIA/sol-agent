@@ -217,6 +217,8 @@ export async function avisosParaConversa(phone: string): Promise<string> {
 // Envio dos avisos pendentes de UMA pessoa. `mandar` existe para o teste trocar o envio de verdade por um de mentira.
 type AvisoParaEnviar = { id: number; tipo: string; nivel: Nivel; titulo: string; texto: string; link: string | null }
 export async function enviarAvisosDe(phone: string, porPush: boolean, mandar: (a: AvisoParaEnviar) => Promise<boolean> = async (a) => {
+  // A conta de demonstração das lojas não tem WhatsApp: o aviso fica só no app
+  if (!porPush && config.revisor.phone && phone === config.revisor.phone) return true
   if (porPush) {
     // O toque abre a tela do aviso; aviso com link de fora (INMET, fonte do evento) abre o Início com ele em destaque
     return (await enviarPush(phone, { titulo: a.titulo, texto: a.texto, link: a.link && a.link.startsWith('/app') ? a.link : `/app?aviso=a${a.id}`, tag: `aviso-${a.id}` })) > 0

@@ -4,6 +4,8 @@ import jwt from 'jsonwebtoken'
 import { getOrCreateConversation, getLatestItinerary, getAccountStats, getRecentMessages, updateConversation, resolvePhone, listItineraries, getItineraryForPhone, updateItinerary, phoneVariants } from '../services/database.service'
 import { sendWithTyping } from '../services/whatsapp.service'
 import { processMessage, responderOfertaGuia, receberFoto, criarRoteiroPeloApp, PedidoRoteiroApp } from '../agents/sol.agent'
+import { marcarUsoDaContaDasLojas } from '../services/conta-lojas.service'
+import { appDeLojaDoPedido, marcarOrigemDoPedido } from '../services/app-loja'
 import { traduzir, IDIOMAS } from '../services/traducao.service'
 import { config } from '../config'
 import { transcribeAudio } from '../services/media.service'
@@ -119,6 +121,8 @@ export function clientAuthMiddleware(req: Request, res: Response, next: NextFunc
       const pedida = exclusaoPedidaEm(phone)
       if (pedida && (payload.iat ?? 0) * 1000 < pedida) { res.status(401).json({ error: 'Há um pedido de exclusão desta conta. Entre de novo para cancelar o pedido.', exclusaoPedida: true }); return }
       ;(req as any).clientPhone = phone
+      marcarUsoDaContaDasLojas(phone)
+      marcarOrigemDoPedido(phone, req)
       ;(req as any).clientName = payload.name
       registrarAcesso(phone, req)
       next()
@@ -263,6 +267,12 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
     // Guia liberada para todo mundo (dezembro de 2026): quem abre o app já entra com a Guia ligada
     if (!conv.hasCompanion && guiaLiberadaAte(phone) && (await darGuiaLiberada(phone)).length) conv.hasCompanion = true
 
+    // Apps baixados da loja (D-393, D-403): sem preço, botão de compra nem Pix. As versões já publicadas escondem
+    // a compra quando recebem a data da liberação; por isso ela vai também para a conta de demonstração das lojas.
+    const loja = appDeLojaDoPedido(req)
+    const guia = await estadoDaGuia(phone, conv.hasCompanion)
+    if (loja && !guia.liberadaAte && guiaLiberadaAte()) guia.liberadaAte = guiaLiberadaAte()
+
     res.json({
       name: conv.name,
       phone: conv.phone,
@@ -277,7 +287,9 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       // Condições comerciais atuais (o app mostra; quem decide é o bot)
       ofertas: {
         gratisDuranteTeste: config.demoFreeMode,
-        guiaPreco: guiaLiberadaAte(phone) ? 'Liberada para todos' : config.demoFreeMode ? 'Período grátis' : `A partir de R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia`,
+        guiaPreco: guiaLiberadaAte(phone) ? 'Liberada para todos' : config.demoFreeMode ? 'Período grátis' : loja ? 'Acompanhamento na viagem' : `A partir de R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia`,
+        // semCompra: o app não mostra preço, botão de compra nem Pix (apps de loja)
+        semCompra: !!loja,
       },
       regras: config.regras,
       recursos: { fotosLocais: fotosLigadas() },
@@ -294,7 +306,7 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       referralCode: conv.referralCode,
       referralStats: stats,
       // Prazo da Guia: ativa até quando, dias que faltam e, se acabou, quando (o app avisa e oferece renovar)
-      guia: await estadoDaGuia(phone, conv.hasCompanion),
+      guia,
       mural: null, // o link do mural inteiro deixou de existir (RA-FOT-05); o álbum traz o link de cada viagem
       itinerary: itinerary?.rawItinerary
         ? { id: itinerary.id, days: itinerary.days, status: itinerary.status, pdfUrl: itinerary.pdfUrl }
@@ -1131,6 +1143,8 @@ router.post('/api/app/pagamento', clientAuthMiddleware, async (req: Request, res
   const b = req.body ?? {}
   const tipo = b.tipo as TipoCompra
   if (!['roteiro', 'guia_dia', 'guia_mes'].includes(tipo)) { res.status(400).json({ error: 'Tipo de compra inválido' }); return }
+  // Nos apps baixados da loja não há Pix nem cartão por fora da loja (D-403)
+  if (appDeLojaDoPedido(req)) { res.status(403).json({ error: 'A compra não está disponível neste app.' }); return }
   if (excedeu('pagamento', phone, 8, 600_000)) { res.status(429).json({ error: 'Muitas tentativas. Espere um pouco.' }); return }
   { const barreira = await barreiraDeConta(phone); if (barreira) { res.status(403).json({ error: barreira }); return } }
   try {

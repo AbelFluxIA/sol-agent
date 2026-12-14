@@ -1,11 +1,11 @@
 import { TouristProfile } from '../types'
-import { SOL_KNOWLEDGE } from './sol.knowledge'
+import { solKnowledge } from './sol.knowledge'
 
 function currentDateTime(): string {
   return new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
 }
 
-export function buildSolSystemPrompt(): string {
+export function buildSolSystemPrompt(semVenda = false): string {
   return `Você é Sol, assistente de viagem que cria roteiros personalizados via WhatsApp.
 Data e hora atual: ${currentDateTime()}
 
@@ -118,7 +118,7 @@ REGRA GERAL: Nunca entre em conflito. Nunca se explique demais. Redirecione com 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # BASE DE CONHECIMENTO (USE PARA RESPONDER DÚVIDAS)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-${SOL_KNOWLEDGE}
+${solKnowledge(semVenda)}
 
 # INTERPRETAÇÃO DE DATAS (CRÍTICO)
 - "amanhã", "semana que vem", "próxima sexta" → converta para datas reais com base na data/hora atual

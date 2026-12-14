@@ -53,6 +53,7 @@ import { generatePdf } from '../services/pdf.service'
 import { trackOperation } from '../shutdown'
 import { scheduleGuiaReminder, cancelGuiaReminder } from '../services/guia-reminder.service'
 import { Canal, marcarCanal, canalAtual } from '../services/canal.service'
+import { estaNoAppDeLoja, semVendaNaResposta } from '../services/app-loja'
 import {
   buildPaymentMessage,
   buildGeneratingMessage,
@@ -84,7 +85,9 @@ const formatarData = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.
 
 // Responde no canal em uso: salva no banco (a conversa aparece igual no app e no
 // WhatsApp) e só envia pelo WhatsApp quando a pessoa está lá.
-async function responder(phone: string, channel: Canal, texto: string, atraso = 800): Promise<string> {
+async function responder(phone: string, channel: Canal, textoBruto: string, atraso = 800): Promise<string> {
+  // No app baixado da loja a conversa não cita preço, compra nem Pix (D-393)
+  const texto = channel === 'app' && estaNoAppDeLoja(phone) ? semVendaNaResposta(textoBruto) || 'Feito!' : textoBruto
   await saveMessage(phone, 'assistant', texto)
   if (channel === 'whatsapp') await sendWithTyping(phone, texto, atraso)
   return texto
@@ -474,7 +477,7 @@ export async function processMessage(
   const response = await openai.chat.completions.create({
     model: config.openai.model,
     messages: [
-      { role: 'system', content: (profileContext ? profileContext.trim() + '\n\n' : '') + buildSolSystemPrompt() + guiaContext },
+      { role: 'system', content: (profileContext ? profileContext.trim() + '\n\n' : '') + buildSolSystemPrompt(channel === 'app' && estaNoAppDeLoja(phone)) + guiaContext },
       ...history,
     ],
     tools: solTools,
@@ -535,6 +538,7 @@ export async function processMessage(
       log.warn('resposta ajustada pela proteção de saída', { phone, step: 'guardrail-saida', data: { motivo: conferida.barrado ?? 'link', linksTirados: conferida.linksTirados, pergunta: userMessage.substring(0, 120) } })
     }
     replyText = conferida.texto
+    if (channel === 'app' && estaNoAppDeLoja(phone)) replyText = semVendaNaResposta(replyText)
   }
   if (!replyText) {
     log.error('OpenAI retornou resposta vazia', new Error('empty response'), { phone })
@@ -655,6 +659,11 @@ async function handleAtivarGuia(phone: string, channel: Canal = 'whatsapp'): Pro
 
   const linkGuia = `${config.appPublicUrl}/app/guia?renovar=1`
   const precos = `R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia ou R$ ${config.regras.guiaPrecoMes.toFixed(2).replace('.', ',')} por 30 dias`
+  if (channel === 'app' && estaNoAppDeLoja(phone)) {
+    return responder(phone, channel, conversation.hasCompanion
+      ? 'A Guia Sol já está ativa para você. ☀️ É só falar comigo pela aba Guia.'
+      : 'No app, a Guia Sol fica na aba Guia. Abra por lá para ver se ela está disponível para você.', 600)
+  }
   if (conversation.hasCompanion) {
     const g = await estadoDaGuia(phone, true).catch(() => null)
     const ate = g?.ate ? ` até ${g.ate.slice(8, 10)}/${g.ate.slice(5, 7)}` : ''
@@ -1221,7 +1230,8 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
     await updateConversation(phone, { hasPaid: true, phase: 5 })
 
     // Oferta da Sol Guia com 2 botões — se viagem ativa (sempre, com ou sem link)
-    if (hasTripActive(departureDate, true)) {
+    const jaTemGuia = (await getOrCreateConversation(phone)).hasCompanion
+    if (hasTripActive(departureDate, true) && !jaTemGuia && !(channel === 'app' && estaNoAppDeLoja(phone))) {
       if (channel === 'whatsapp') await sleep(2000)
       const guiaMsg = buildGuiaOfferMessage(name, channel)
       await saveMessage(phone, 'assistant', guiaMsg)

@@ -12,6 +12,8 @@ import { startDailyJobs, startAvisosDaGuia } from './jobs/daily'
 import { manterGuiasNoPrazo } from './services/guia-prazo.service'
 import { carregarEquipe, manterGuiaDaEquipe } from './services/equipe.service'
 import { manterGuiaLiberada } from './services/guia-liberada.service'
+import { iniciarContaDasLojas } from './services/conta-lojas.service'
+import { criarRoteiroPeloApp } from './agents/sol.agent'
 import { carregarExclusoesPendentes, executarExclusoesVencidas } from './services/exclusao.service'
 import { limparRegistrosVencidos } from './services/acessos.service'
 import { limparEventosDoSite } from './services/site-medicao.service'
@@ -139,6 +141,9 @@ async function bootstrap() {
     carregarEquipe().catch(err => log.error('erro ao carregar o modo da equipe', err, { step: 'equipe' }))
     setInterval(prazoDaGuia, 600_000).unref()
     void prazoDaGuia()
+
+    // Conta de demonstração das lojas: roteiro de exemplo sempre em dia e conta arrumada depois de cada avaliador
+    iniciarContaDasLojas(criarRoteiroPeloApp)
 
     // Pedidos de exclusão de conta: carrega os que estão em espera e, de hora em hora, apaga os que venceram os 7 dias
     await carregarExclusoesPendentes().catch(err => log.error('erro ao carregar pedidos de exclusão', err, { step: 'excluir-conta' }))
