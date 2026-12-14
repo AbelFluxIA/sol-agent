@@ -365,7 +365,7 @@ router.get('/api/app/chat/historico', clientAuthMiddleware, async (req: Request,
     const messages = await getRecentMessages(phone, 50)
     const filtered = messages.filter((m: any) => m.role !== 'system')
     // Botões de entrada da conversa, pelo momento da pessoa (RA-SOL-10a)
-    const entrada = await botoesDeEntrada(phone)
+    const entrada = await botoesDeEntrada(phone, typeof req.query.modo === 'string' ? req.query.modo : undefined)
     // No app baixado da loja, a conversa antiga também aparece sem preço, Pix e link de pagamento (D-393)
     if (appDeLojaDoPedido(req)) {
       res.json({ messages: filtered.map((m: any) => (m.role === 'assistant' ? { ...m, content: semVendaNaResposta(String(m.content ?? '')) } : m)).filter((m: any) => String(m.content ?? '').trim()) , entrada })

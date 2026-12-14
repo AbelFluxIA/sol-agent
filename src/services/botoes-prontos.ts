@@ -70,25 +70,59 @@ const COM_ROTEIRO: BotaoPronto[] = [
   { texto: 'Como chegar' },
 ]
 
-// O app pede a conversa a cada poucos segundos: a resposta vale por 5 minutos, sem ir ao banco de novo
-const entradaGuardada = new Map<string, { botoes: BotaoPronto[]; em: number }>()
-
-export async function botoesDeEntrada(phone: string): Promise<BotaoPronto[]> {
-  const g = entradaGuardada.get(phone)
-  if (g && Date.now() - g.em < 300_000) return g.botoes
-  const botoes = await calcularEntrada(phone)
-  if (entradaGuardada.size > 5000) entradaGuardada.clear()
-  entradaGuardada.set(phone, { botoes, em: Date.now() })
-  return botoes
+// Conversa da Sol (aba Sol): planejar e conversar. Conversa da Guia (aba Guia Sol): acompanhar a viagem
+// em tempo real. Cada uma abre com os seus botões (D-262); app antigo, que não diz o modo, recebe os de sempre.
+const POR_MODO: Record<'sol' | 'guia', { sem: BotaoPronto[]; com: BotaoPronto[] }> = {
+  sol: {
+    sem: [
+      { texto: 'Criar um roteiro', tela: '/app/criar' },
+      { texto: 'Ideias de viagem' },
+      { texto: 'O que levar na mala?' },
+      { texto: 'Como está o tempo?', local: true },
+    ],
+    com: [
+      { texto: 'Abrir o roteiro', tela: '/app/roteiro' },
+      { texto: 'Trocar uma parada' },
+      { texto: 'O que levar na mala?' },
+      { texto: 'Criar outro roteiro', tela: '/app/criar' },
+    ],
+  },
+  guia: {
+    sem: [
+      { texto: 'O que fazer agora?', local: true },
+      { texto: 'Onde comer perto?', local: true },
+      { texto: 'Vai chover hoje?', local: true },
+      { texto: 'Tem evento hoje?', local: true },
+    ],
+    com: [
+      { texto: 'Próxima parada' },
+      { texto: 'Como chegar' },
+      { texto: 'Onde comer perto?', local: true },
+      { texto: 'Vai chover hoje?', local: true },
+    ],
+  },
 }
 
-async function calcularEntrada(phone: string): Promise<BotaoPronto[]> {
+// O app pede a conversa a cada poucos segundos: a resposta vale por 5 minutos, sem ir ao banco de novo
+const entradaGuardada = new Map<string, { emViagem: boolean; em: number }>()
+
+export async function botoesDeEntrada(phone: string, modo?: string): Promise<BotaoPronto[]> {
+  let g = entradaGuardada.get(phone)
+  if (!g || Date.now() - g.em >= 300_000) {
+    g = { emViagem: await estaEmViagem(phone), em: Date.now() }
+    if (entradaGuardada.size > 5000) entradaGuardada.clear()
+    entradaGuardada.set(phone, g)
+  }
+  if (modo === 'sol' || modo === 'guia') return g.emViagem ? POR_MODO[modo].com : POR_MODO[modo].sem
+  return g.emViagem ? COM_ROTEIRO : SEM_ROTEIRO
+}
+
+async function estaEmViagem(phone: string): Promise<boolean> {
   try {
     const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
     const conv = await prisma.conversation.findUnique({ where: { phone }, select: { arrivalDate: true, departureDate: true } })
-    const emViagem = !!conv?.arrivalDate && !!conv?.departureDate && conv.arrivalDate <= hoje && hoje <= conv.departureDate
-    return emViagem ? COM_ROTEIRO : SEM_ROTEIRO
+    return !!conv?.arrivalDate && !!conv?.departureDate && conv.arrivalDate <= hoje && hoje <= conv.departureDate
   } catch {
-    return SEM_ROTEIRO
+    return false
   }
 }
