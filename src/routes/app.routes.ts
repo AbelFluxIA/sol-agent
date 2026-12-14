@@ -5,7 +5,7 @@ import { getOrCreateConversation, getLatestItinerary, getAccountStats, getRecent
 import { sendWithTyping } from '../services/whatsapp.service'
 import { processMessage, responderOfertaGuia, receberFoto, criarRoteiroPeloApp, PedidoRoteiroApp } from '../agents/sol.agent'
 import { marcarUsoDaContaDasLojas } from '../services/conta-lojas.service'
-import { appDeLojaDoPedido, marcarOrigemDoPedido } from '../services/app-loja'
+import { appDeLojaDoPedido, marcarOrigemDoPedido, semVendaNaResposta } from '../services/app-loja'
 import { traduzir, IDIOMAS } from '../services/traducao.service'
 import { config } from '../config'
 import { transcribeAudio } from '../services/media.service'
@@ -363,6 +363,11 @@ router.get('/api/app/chat/historico', clientAuthMiddleware, async (req: Request,
   try {
     const messages = await getRecentMessages(phone, 50)
     const filtered = messages.filter((m: any) => m.role !== 'system')
+    // No app baixado da loja, a conversa antiga também aparece sem preço, Pix e link de pagamento (D-393)
+    if (appDeLojaDoPedido(req)) {
+      res.json({ messages: filtered.map((m: any) => (m.role === 'assistant' ? { ...m, content: semVendaNaResposta(String(m.content ?? '')) } : m)).filter((m: any) => String(m.content ?? '').trim()) })
+      return
+    }
     res.json({ messages: filtered })
   } catch (err) {
     log.error('erro ao buscar histórico do chat', err, { phone, step: 'app-chat' })
