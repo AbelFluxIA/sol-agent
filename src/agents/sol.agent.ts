@@ -5,7 +5,7 @@
 import OpenAI from 'openai'
 import { config } from '../config'
 import { precoDoRoteiro, diasDaViagem, criarCompra, gerarCheckout, precoUnitario, reais } from '../services/pagamento.service'
-import { registrarConversao, limparPrazoGuia } from '../services/indicacao.service'
+import { registrarConversao, limparPrazoGuia, resumoIndicacao } from '../services/indicacao.service'
 import { lerCadastro } from '../services/presenca.service'
 import { log } from '../logger'
 import { filaDeRoteiros } from '../services/fila.service'
@@ -65,6 +65,7 @@ import {
   buildGuiaButtonsText,
   buildGuiaActivatedMessage,
   buildGuiaDeclineMessage,
+  REGRA_DA_INDICACAO,
 } from '../prompts/sol.prompts'
 import { PRICES, ValidDays, VALID_DAYS } from '../types'
 
@@ -476,7 +477,7 @@ export async function processMessage(
     if (isPostTrip && conversation.referralCode && config.whatsappNumber) {
       const refText = encodeURIComponent(`Oi Sol! Vim pelo link de ${conversation.name} (ref:${conversation.referralCode})`)
       const refLink = `https://wa.me/${config.whatsappNumber}?text=${refText}`
-      guiaContext = `\n\n[PÓS-VIAGEM. Link de indicação do cliente: ${refLink}]\nREGRA: se o cliente mencionar uma nota de probabilidade de indicação >= 5 (escala 0-10), inclua o link de indicação na resposta e mencione que cada amigo que contratar ganha ele 1 roteiro grátis. Se a nota for < 5, NÃO mencione indicação — foque no feedback e no que pode melhorar.`
+      guiaContext = `\n\n[PÓS-VIAGEM. Link de indicação do cliente: ${refLink}]\nREGRA: se o cliente mencionar uma nota de probabilidade de indicação >= 5 (escala 0-10), inclua o link de indicação na resposta e mencione a regra: ${REGRA_DA_INDICACAO} Se a nota for < 5, NÃO mencione indicação — foque no feedback e no que pode melhorar.`
     } else {
       guiaContext = '\n\n[hasCompanion: false. MODO LIMITADO: não dê orientações sobre o roteiro atual do cliente. Responda apenas dúvidas gerais de viagem, geração de novos roteiros ou informações sobre o serviço. Reenviar o link/PDF de um roteiro já pronto é SEMPRE permitido: chame a tool reenviar_roteiro.]'
     }
@@ -1030,14 +1031,25 @@ async function handleConsultarCreditos(phone: string, channel: Canal = 'whatsapp
     return responder(phone, channel, 'Não encontrei seus dados aqui. Tenta de novo?', 500)
   }
 
-  const { name, freeCredits, referralCode, totalReferrals, convertedReferrals } = stats
+  const { name, freeCredits, referralCode } = stats
   const statsUrl = `${config.appPublicUrl}/stats/${referralCode}`
+  // Indicação: a mesma regra e a mesma contagem do app (D-462, RA-IND-01 a 05)
+  const ind = await resumoIndicacao(phone).catch(() => null)
+  const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
+  const linhasInd = ind ? [
+    `👥 *${plural(ind.convidados, 'amigo entrou', 'amigos entraram')}* pelo seu link`,
+    `✅ *${plural(ind.convertidos, 'convertido', 'convertidos')}*: cadastro feito e primeiro roteiro criado`,
+    ind.diasGuia.disponiveis > 0 ? `🧭 *${plural(ind.diasGuia.disponiveis, 'dia', 'dias')} de Guia Sol* para usar` : '',
+    ind.proximoPatamar ? (ind.proximoPatamar.dias > 0
+      ? `Faltam ${plural(ind.proximoPatamar.faltam, 'amigo convertido', 'amigos convertidos')} para você ganhar ${plural(ind.proximoPatamar.dias, 'dia', 'dias')} de Guia Sol.`
+      : `Faltam ${plural(ind.proximoPatamar.faltam, 'amigo convertido', 'amigos convertidos')} para você virar Embaixador Sol.`) : '',
+  ].filter(Boolean) : []
 
   const msg = `*${name || 'Você'}*, aqui estão seus dados:
 
-🎁 *${freeCredits} roteiro${freeCredits !== 1 ? 's' : ''} grátis* disponíve${freeCredits !== 1 ? 'is' : 'l'}
-👥 *${totalReferrals} indicação${totalReferrals !== 1 ? 'ões' : ''}* feita${totalReferrals !== 1 ? 's' : ''}
-✅ *${convertedReferrals} convertida${convertedReferrals !== 1 ? 's' : ''}*: amigos que pagaram
+🎁 *${freeCredits} roteiro${freeCredits !== 1 ? 's' : ''} grátis* disponíve${freeCredits !== 1 ? 'is' : 'l'}${linhasInd.length ? '\n' + linhasInd.join('\n') : ''}
+
+${REGRA_DA_INDICACAO}
 
 Veja o histórico completo: ${statsUrl}`
 

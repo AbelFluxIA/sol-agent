@@ -294,6 +294,9 @@ export function buildGuiaButtonsText(): string {
   return `Quer ativar a Sol Guia?`
 }
 
+// Indicação: a mesma regra do app (D-462; RA-IND-01 a 05, valores em indicacao.service)
+export const REGRA_DA_INDICACAO = 'Cada amigo que entra pelo seu link ganha 1 dia de Guia Sol. Com 3 amigos convertidos (cadastro feito e primeiro roteiro criado) você ganha 1 dia de Guia Sol; com 10, mais 3 dias; com 25, vira Embaixador Sol.'
+
 export function buildGuiaDeclineMessage(name: string, referralCode: string, whatsappNumber: string): string {
   const text = encodeURIComponent(`Oi Sol! Vim pelo link de ${name} (ref:${referralCode})`)
   const link = `https://wa.me/${whatsappNumber}?text=${text}`
@@ -301,7 +304,7 @@ export function buildGuiaDeclineMessage(name: string, referralCode: string, what
 
 Antes de fechar: se você curtiu o roteiro, me ajuda a chegar em mais viajantes?
 
-Cada amigo que contratar pelo seu link ganha *1 roteiro grátis*, você acumula, não tem prazo, não tem complicação.
+${REGRA_DA_INDICACAO}
 
 🔗 Seu link de indicação:
 ${link}`
