@@ -1100,7 +1100,8 @@ async function handleConsultarCreditos(phone: string, channel: Canal = 'whatsapp
   }
 
   const { name, freeCredits, referralCode } = stats
-  const statsUrl = `${config.appPublicUrl}/stats/${referralCode}`
+  // A tela de créditos do app (com login) mostra o histórico; a página antiga /stats/CODIGO foi fechada por segurança e dizia "Conta não encontrada"
+  const statsUrl = `${config.appPublicUrl}/app/creditos`
   // Indicação: a mesma regra e a mesma contagem do app (D-462, RA-IND-01 a 05)
   const ind = await resumoIndicacao(phone).catch(() => null)
   const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
