@@ -80,6 +80,7 @@ async function sendPhotoRequest(phone: string): Promise<void> {
 const messageBuffer = new Map<string, string[]>()
 const messageTimers = new Map<string, NodeJS.Timeout>()
 const BUFFER_DELAY_MS = 8_000
+const emAtendimento = new Map<string, Promise<void>>()
 
 import { scheduleGuiaReminder, cancelGuiaReminder } from '../services/guia-reminder.service'
 
@@ -97,9 +98,17 @@ function scheduleProcess(phone: string): void {
     const combined = messages.join('\n')
     log.info('processando buffer', { phone, data: { count: messages.length } })
 
-    processMessage(phone, combined).catch(err => {
-      log.error('erro ao processar mensagem', err, { phone })
-    })
+    // Uma mensagem da mesma pessoa de cada vez: a seguinte espera a resposta da anterior
+    // (no máximo 90 s), para a Sol ler a conversa já com o que acabou de responder.
+    // Antes, duas mensagens com mais de 8 s de intervalo eram atendidas ao mesmo tempo
+    // e podiam gerar a mesma coisa duas vezes (dois roteiros iguais em 14/12).
+    const anterior = emAtendimento.get(phone)
+    const espera = anterior ? Promise.race([anterior, new Promise<void>(ok => setTimeout(ok, 90_000))]) : Promise.resolve()
+    const atual: Promise<void> = espera
+      .then(() => processMessage(phone, combined))
+      .then(() => undefined, err => { log.error('erro ao processar mensagem', err, { phone }) })
+      .finally(() => { if (emAtendimento.get(phone) === atual) emAtendimento.delete(phone) })
+    emAtendimento.set(phone, atual)
   }, BUFFER_DELAY_MS)
 
   messageTimers.set(phone, timer)

@@ -39,6 +39,20 @@ export async function bairroDaPosicao(lat: number, lng: number): Promise<string 
   }
 }
 
+// Fuso horário de uma coordenada ("Europe/Lisbon", "America/Manaus"). Quem está fora do horário de
+// Brasília (Europa, Manaus, Acre, Noronha) precisa da hora de onde está, não da de Brasília.
+export async function fusoDaPosicao(lat: number, lng: number): Promise<string | null> {
+  try {
+    const r = await axios.get('https://api.open-meteo.com/v1/forecast', { params: { latitude: lat, longitude: lng, current: 'temperature_2m', timezone: 'auto' }, timeout: 5000 })
+    const fuso = String(r.data?.timezone ?? '')
+    if (!/^[A-Za-z_]+\/[A-Za-z_\/+-]+$/.test(fuso)) return null
+    new Intl.DateTimeFormat('pt-BR', { timeZone: fuso }) // fuso que o servidor não conhece: fica sem
+    return fuso
+  } catch {
+    return null
+  }
+}
+
 export async function cidadeDaPosicao(lat: number, lng: number): Promise<string | null> {
   try {
     const r = await axios.get('https://nominatim.openstreetmap.org/reverse', {

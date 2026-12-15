@@ -31,7 +31,7 @@ import {
 import prisma from '../services/database.service'
 import { trocarAtividade } from '../services/troca.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
-import { cidadeDaPosicao, bairroDaPosicao } from '../services/sugestoes.service'
+import { cidadeDaPosicao, bairroDaPosicao, fusoDaPosicao } from '../services/sugestoes.service'
 import { lerLugar, podeConsultarGoogle } from '../services/verificacao.service'
 import { sendWithTyping, sendHuman, sendHumanComBotoes, sendCtaButton, sendInteractiveButtons, sendImage } from '../services/whatsapp.service'
 import { guardarExtras, lerExtras, montarContexto, type Transporte } from '../services/roteiro-contexto.service'
@@ -40,7 +40,7 @@ import { conferirRoteiro, reforcarNegocios, cabeNoHorarioEscrito, garantirImperd
 import { avisosParaConversa } from '../services/avisos.service'
 import { formatoDeConversa } from '../services/formato'
 import { separarBotoes, guardarBotoes, esquecerBotoes } from '../services/botoes-prontos'
-import { acertarReferenciasDeTrajeto, ordenarEAcertarPeriodos, tirarEnchimento, ajustarHorarios, fecharTempos, garantirIdaParaEmbarque, cortarDepoisDaVolta, minutos as minutosDaHora, lerParadas as lerParadasDoTexto } from '../services/roteiro-texto'
+import { acertarReferenciasDeTrajeto, ordenarEAcertarPeriodos, tirarEnchimento, ajustarHorarios, fecharTempos, garantirIdaParaEmbarque, cortarDepoisDaVolta, minutos as minutosDaHora, lerParadas as lerParadasDoTexto, nomeDoLugarNaLinha } from '../services/roteiro-texto'
 import { geocodeDestination } from '../services/weather.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
 import { addPhotoToMuralWithNarration } from '../services/mural.service'
@@ -373,7 +373,7 @@ function isInjectionAttempt(msg: string): boolean {
 // Onde a pessoa está: última posição do celular (mandada pelo app junto com a mensagem, ou pelo alfinete
 // de localização no WhatsApp). Em memória, vale 3 horas. Serve para a Guia responder sobre a cidade em que
 // a pessoa ESTÁ, e não sobre a do último roteiro (relato de 22/11: em Blumenau, a Guia indicou Pomerode).
-const posicoesRecentes = new Map<string, { lat: number; lng: number; cidade: string | null; bairro?: string | null; em: number }>()
+const posicoesRecentes = new Map<string, { lat: number; lng: number; cidade: string | null; bairro?: string | null; fuso?: string | null; em: number }>()
 async function lembrarPosicao(phone: string, lat: number, lng: number): Promise<void> {
   const antes = posicoesRecentes.get(phone)
   // Mesmo ponto (menos de ~300 m), com cidade e bairro já conhecidos: só renova a hora
@@ -381,8 +381,8 @@ async function lembrarPosicao(phone: string, lat: number, lng: number): Promise<
   const ate4s = <T>(p: Promise<T | null>) => Promise.race([p.catch(() => null), new Promise<null>(ok => setTimeout(() => ok(null), 4000))])
   // Mesma região (menos de ~1 km): a cidade é a mesma; o bairro pode ter mudado
   const mesmaRegiao = !!antes?.cidade && Math.abs(antes.lat - lat) < 0.01 && Math.abs(antes.lng - lng) < 0.01
-  const [cidade, bairro] = await Promise.all([mesmaRegiao ? antes!.cidade : ate4s(cidadeDaPosicao(lat, lng)), ate4s(bairroDaPosicao(lat, lng))])
-  posicoesRecentes.set(phone, { lat, lng, cidade, bairro, em: Date.now() })
+  const [cidade, bairro, fuso] = await Promise.all([mesmaRegiao ? antes!.cidade : ate4s(cidadeDaPosicao(lat, lng)), ate4s(bairroDaPosicao(lat, lng)), mesmaRegiao && antes!.fuso ? antes!.fuso : ate4s(fusoDaPosicao(lat, lng))])
+  posicoesRecentes.set(phone, { lat, lng, cidade, bairro, fuso, em: Date.now() })
   if (posicoesRecentes.size > 5000) posicoesRecentes.delete(posicoesRecentes.keys().next().value as string)
 }
 const cidadeBase = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s*[-,]\s*/)[0].trim()
@@ -522,7 +522,12 @@ export async function processMessage(
 
     let toolReply: string | undefined
     if (toolName === 'gerar_roteiro_de_viagem') {
-      toolReply = await handleGerarRoteiro(phone, toolArgs as GerarRoteirArgs, channel)
+      if (roteiroEmAndamento(phone)) {
+        log.info('pedido de roteiro repetido com outro em andamento: não gera de novo', { phone, step: 'roteiro-repetido' })
+        toolReply = await responder(phone, channel, 'Já estou montando o seu roteiro. Ele chega em instantes. 😊', 600)
+      } else {
+        toolReply = await handleGerarRoteiro(phone, toolArgs as GerarRoteirArgs, channel)
+      }
     } else if (toolName === 'roteiro_personalizado') {
       toolReply = await handleRoteiroPersonalizado(phone, toolArgs as RoteiroPersonalizadoArgs, channel)
     } else if (toolName === 'consultar_meus_creditos') {
@@ -746,7 +751,7 @@ const OUTRA_HORA = /\b(amanh[aã]|depois|mais tarde|hoje [aà] noite|no (almo[c�
 // A consulta é de uso imediato: nada do Google Maps é gravado; a resposta guardada é o texto da busca, só com menos linhas.
 async function tirarFechadosELonge(texto: string, pos: { lat: number; lng: number; cidade: string | null }, soAbertos: boolean, phone: string): Promise<{ texto: string; ficaram: number; tirados: string[] }> {
   const linhas = texto.split('\n')
-  const itens = linhas.map((l, i) => ({ i, nome: l.match(/^\s*[•\-*]\s*\*([^*\n]{2,80})\*/)?.[1]?.trim() ?? null })).filter(x => x.nome) as { i: number; nome: string }[]
+  const itens = linhas.map((l, i) => ({ i, nome: nomeDoLugarNaLinha(l) })).filter(x => x.nome) as { i: number; nome: string }[]
   if (!itens.length) return { texto, ficaram: 0, tirados: [] }
   const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
     const rad = (x: number) => (x * Math.PI) / 180, dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng)
@@ -785,7 +790,9 @@ async function handleBuscarSugestaoConfiavel(phone: string, args: BuscarSugestao
   const posValida = pos && Date.now() - pos.em < 3 * 3600_000 ? pos : null
   const hojeBR = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
   const emViagem = !!conversation.arrivalDate && !!conversation.departureDate && conversation.arrivalDate <= hojeBR && hojeBR <= conversation.departureDate
-  const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', hour: '2-digit', minute: '2-digit' })
+  // A hora é a de onde a pessoa está (em Lisboa ou Manaus não é a de Brasília)
+  const fusoLocal = posValida?.fuso || 'America/Sao_Paulo'
+  const agora = new Date().toLocaleString('pt-BR', { timeZone: fusoLocal, weekday: 'long', hour: '2-digit', minute: '2-digit' })
   const orcamento = conversation.touristProfile?.match(/or[cç]amento\s+([^|,]+)/i)?.[1]?.trim()
   // Com a posição do celular, a resposta é para já: só entra lugar aberto agora (a não ser que a pessoa fale de outro momento)
   const soAbertos = !OUTRA_HORA.test(pergunta) && (!!posValida || /\b(agora|abert[oa]s?|neste momento)\b/i.test(pergunta))
@@ -793,7 +800,7 @@ async function handleBuscarSugestaoConfiavel(phone: string, args: BuscarSugestao
     posValida
       ? `A pessoa está AGORA em ${posValida.cidade ?? 'local não identificado'}${posValida.bairro ? `, no bairro ${posValida.bairro}` : ''}, nas coordenadas ${posValida.lat.toFixed(5)}, ${posValida.lng.toFixed(5)}. "Perto" quer dizer perto DESSAS coordenadas (até uns 2 km), ${posValida.bairro ? `em ${posValida.bairro} e nos bairros vizinhos` : 'no bairro em que elas ficam'}, não o centro da cidade. Se a pergunta citar outro bairro ou ponto de referência sem que a pessoa esteja indo para lá, vale a posição do celular.`
       : emViagem && conversation.destination ? `A pessoa está em viagem em ${conversation.destination}.` : conversation.destination ? `O roteiro mais recente da pessoa é de ${conversation.destination}, mas hoje ela pode estar em outro lugar: use a cidade que a pergunta disser.` : '',
-    `Agora é ${agora} (horário de Brasília). ${soAbertos ? 'Cite SÓ lugar que esteja ABERTO neste momento e vá continuar aberto por pelo menos 1 hora; lugar fechado agora NÃO entra na resposta, nem com aviso de "fechado". Se não achar nenhum aberto, diga isso em uma frase, sem listar os fechados.' : 'Se a pergunta é sobre "agora" ou "aberto", diga para cada lugar se está aberto NESTE momento.'}`,
+    `Agora é ${agora} (${posValida?.fuso ? 'horário de onde a pessoa está' : 'horário de Brasília'}). ${soAbertos ? 'Cite SÓ lugar que esteja ABERTO neste momento e vá continuar aberto por pelo menos 1 hora; lugar fechado agora NÃO entra na resposta, nem com aviso de "fechado". Se não achar nenhum aberto, diga isso em uma frase, sem listar os fechados.' : 'Se a pergunta é sobre "agora" ou "aberto", diga para cada lugar se está aberto NESTE momento.'}`,
     'Não acrescente exigência que a pessoa não pediu (lugar coberto, tipo de comida, faixa de preço), a não ser o orçamento informado abaixo.',
     orcamento ? `Orçamento da pessoa: ${orcamento}. ${/econ/i.test(orcamento) ? 'Indique só lugares baratos (refeição até R$ 45 por pessoa); nada de restaurante caro, rodízio ou gourmet.' : ''}` : '',
     conversation.groupType ? `Viaja: ${conversation.groupType}.` : '',
@@ -912,6 +919,12 @@ async function handleReenviarRoteiro(phone: string, channel: Canal): Promise<str
 // Handler: gerar_roteiro_de_viagem
 // ----------------------------------------------------------------
 async function handleGerarRoteiro(phone: string, args: GerarRoteirArgs, channel: Canal = 'whatsapp', pago = false): Promise<string> {
+  const inicio = Date.now()
+  pedindoRoteiro.set(phone, inicio)
+  try { return await atenderPedidoDeRoteiro(phone, args, channel, pago) } finally { if (pedindoRoteiro.get(phone) === inicio) pedindoRoteiro.delete(phone) }
+}
+
+async function atenderPedidoDeRoteiro(phone: string, args: GerarRoteirArgs, channel: Canal, pago: boolean): Promise<string> {
   // Campos de texto livre (vindos da conversa ou do formulário do app) entram no pedido do roteiro como dado:
   // uma linha, sem colchete e no tamanho de um nome de cidade, de hotel ou de perfil. Instrução escondida ali não passa.
   const TAMANHOS: Record<string, number> = { destino: 80, perfil_do_turista: 500, sozinho_ou_acompanhado: 140, nome_turista: 60, hotel_hospedagem: 140, cidade_origem: 80, horario_chegada: 20, horario_volta: 20 }
@@ -1121,7 +1134,23 @@ Veja o histórico completo: ${statsUrl}`
 export function generateAndSendItinerary(phone: string, forceDays?: number, channel: Canal = canalAtual(phone)): Promise<void> {
   const fila = filaDeRoteiros.estado()
   if (fila.ativos >= fila.maximo) log.info('roteiro esperando a vez na fila', { phone, step: 'fila-roteiros', data: fila })
+  const inicio = Date.now()
+  gerandoRoteiro.set(phone, inicio)
   return filaDeRoteiros.rodar(() => gerarEEnviarRoteiro(phone, forceDays, channel))
+    .finally(() => { if (gerandoRoteiro.get(phone) === inicio) gerandoRoteiro.delete(phone) })
+}
+
+// Um roteiro por pessoa de cada vez na conversa. Em 14/12 uma pessoa respondeu "nao informar" e,
+// 8 segundos depois, "nao informado": cada mensagem virou um pedido e ela recebeu dois roteiros
+// diferentes da mesma viagem. Enquanto um pedido está sendo atendido (ou o roteiro está sendo
+// montado), outro pedido pela conversa só recebe o aviso de que já está a caminho.
+// A marca vale no máximo 6 minutos: se algo travar, a pessoa não fica impedida de pedir.
+const pedindoRoteiro = new Map<string, number>()
+const gerandoRoteiro = new Map<string, number>()
+const TRAVA_ROTEIRO_MS = 6 * 60_000
+function roteiroEmAndamento(phone: string): boolean {
+  const recente = (t: number | undefined) => !!t && Date.now() - t < TRAVA_ROTEIRO_MS
+  return recente(pedindoRoteiro.get(phone)) || recente(gerandoRoteiro.get(phone))
 }
 
 async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined, channel: Canal): Promise<void> {

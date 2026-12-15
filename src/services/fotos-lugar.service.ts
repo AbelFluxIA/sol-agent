@@ -44,6 +44,13 @@ function podeCobrar(phone: string): boolean {
   return true
 }
 
+// Ainda há fotos para entregar hoje (no total e para esta pessoa)? Só olha, não conta.
+function temSaldo(phone: string): boolean {
+  const hoje = new Date().toISOString().slice(0, 10)
+  if (hoje !== dia) return true
+  return totalHoje < config.googlePlaces.fotosPorDia && (porPessoa.get(phone) ?? 0) < config.googlePlaces.fotosPorPessoaDia
+}
+
 const cabecalhos = (campos: string) => ({ 'X-Goog-Api-Key': config.googlePlaces.apiKey, 'X-Goog-FieldMask': campos })
 
 export async function placeId(texto: string, perto: { lat: number; lng: number } | null): Promise<string | null> {
@@ -69,6 +76,8 @@ export async function placeId(texto: string, perto: { lat: number; lng: number }
 
 export async function fotoDoLocal(phone: string, local: string, cidade: string, perto: { lat: number; lng: number } | null): Promise<FotoDoLocal | null> {
   if (!fotosLigadas()) return null
+  // Sem saldo de fotos hoje: para aqui, antes de consultar o Google (antes a consulta era feita, e cobrada, para depois descartar a foto)
+  if (!temSaldo(phone)) return null
   const texto = normalizar(local).includes(normalizar(cidade)) || !cidade ? local : `${local}, ${cidade}`
   const id = await placeId(texto, perto)
   if (!id) return null

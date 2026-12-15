@@ -395,3 +395,18 @@ export function acertarReferenciasDeTrajeto(texto: string): { texto: string; ace
   }
   return { texto: linhas.join('\n'), acertadas }
 }
+
+// Nome do lugar de cada linha de uma lista de sugestões ("• *Mangai*: comida regional…"). O formato pedido
+// é marcador + nome em negrito, mas a IA às vezes troca o marcador (número, traço), usa dois asteriscos
+// ou esquece o negrito; nesses casos o nome é o que vem antes de ":", "(" ou travessão.
+export function nomeDoLugarNaLinha(linha: string): string | null {
+  const m = linha.match(/^\s*(?:[•·\-*–—▪◦]|\d{1,2}[.)])\s+(.*)$/)
+  if (!m) return null
+  const resto = m[1].trim()
+  const negrito = resto.match(/^\*{1,2}([^*\n]{2,80}?)\*{1,2}/)?.[1]
+  const semNegrito = negrito ? null : resto.match(/^([^:(–—\n]{2,60}?)\s*(?::|\(|\s[–—-]\s)/)?.[1]
+  const nome = (negrito ?? semNegrito ?? '').replace(/[:.,;\s]+$/, '').trim()
+  // Frase comum ("Fica aberto até 22h: …") não é nome de lugar: nome começa com maiúscula ou número e é curto
+  if (nome.length < 2 || nome.split(/\s+/).length > 8 || !/^[\p{Lu}\d"“']/u.test(nome)) return null
+  return nome
+}

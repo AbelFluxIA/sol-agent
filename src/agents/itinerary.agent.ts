@@ -154,8 +154,9 @@ export async function generateItineraryText(params: GenerateItineraryParams): Pr
     ? `DADOS DO MAR POR DIA (ondas em metros):\n${JSON.stringify(marine.daily, null, 2)}`
     : 'Dados marinhos: não disponíveis para este destino (interior ou sem costa).'
 
+  const previsaoAte = String((weather as any)?.daily?.time?.slice(-1)[0] ?? '')
   const weatherSection = weather
-    ? `DADOS DO CLIMA POR DIA (chuva em mm, código meteorológico):\n${JSON.stringify(weather.daily, null, 2)}`
+    ? `DADOS DO CLIMA POR DIA (chuva em mm, código meteorológico):\n${JSON.stringify(weather.daily, null, 2)}${previsaoAte && previsaoAte < departureDate ? `\nA previsão só vai até ${previsaoAte}. Para os dias depois disso ainda não existe previsão: não afirme como vai estar o tempo neles.` : ''}`
     : 'Dados de clima: indisponíveis no momento — use Google Search para verificar a previsão do tempo.'
 
   // O que a Sol sabe da pessoa (cadastro, roteiros anteriores, avaliações) e da cidade nas datas

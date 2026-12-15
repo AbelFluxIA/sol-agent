@@ -8,6 +8,8 @@ export interface Coordinates {
 }
 
 const OPEN_METEO_TIMEOUT = 12_000
+// O Open-Meteo entrega previsão até 15 dias à frente (pedido além disso volta 400). Fica 1 dia de folga.
+const ALCANCE_DIAS = 14
 
 async function withRetry<T>(fn: () => Promise<T>, attempts = 3, delayMs = 2000): Promise<T> {
   for (let i = 0; i < attempts; i++) {
@@ -15,7 +17,8 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 3, delayMs = 2000):
       return await fn()
     } catch (err: any) {
       const isLast = i === attempts - 1
-      if (isLast) throw err
+      const recusado = Number(err?.response?.status) >= 400 && Number(err?.response?.status) < 500 && Number(err?.response?.status) !== 429
+      if (isLast || recusado) throw err // pedido recusado não melhora tentando de novo
       log.warn(`tentativa ${i + 1} falhou, retry em ${delayMs}ms`, { step: 'weather-retry', data: { error: err?.code || err?.message } })
       await new Promise(r => setTimeout(r, delayMs))
     }
@@ -104,6 +107,16 @@ export async function getWeatherAndMarine(
   endDate: string,
   destination: string
 ): Promise<{ weather: WeatherData | null; marine: MarineData | null }> {
+  // A previsão só existe para os próximos dias (ALCANCE_DIAS). Viagem que começa depois disso não
+  // tem previsão: nem consulta (antes eram 3 tentativas recusadas, 4 s perdidos por roteiro).
+  // Viagem que começa dentro do alcance e termina depois recebe a previsão dos dias que existem
+  // (antes o pedido inteiro era recusado e o roteiro saía sem clima nenhum).
+  const limite = new Date(Date.now() + ALCANCE_DIAS * 86400_000).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+  if (startDate > limite) {
+    log.info('viagem além do alcance da previsão: roteiro sem dados de clima', { step: 'weather-fetch', data: { destination, startDate, limite } })
+    return { weather: null, marine: null }
+  }
+  if (endDate > limite) endDate = limite
   log.info('buscando clima', { step: 'weather-fetch', data: { destination, startDate, endDate } })
   try {
     const coords = await geocodeDestination(destination)
