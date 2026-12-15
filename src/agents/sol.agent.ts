@@ -1235,7 +1235,11 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
     // Limpeza que não depende da IA: sai o que não é programa (check-in, tempo livre...) e a parada
     // marcada para antes de o lugar abrir vai para a hora da abertura
     const semEnchimento = tirarEnchimento(textoBruto)
-    const chegadaMin = arrivalTime ? minutosDaHora(arrivalTime) : null
+    // Roteiro pedido para hoje depois da hora de chegada informada: o dia começa AGORA, não na hora informada.
+    // Sem isso, um pedido às 22h45 com chegada "09:00" ganhava um passeio encaixado às 9h30 de um dia que já passou (15/12).
+    const chegadaInformada = arrivalTime ? minutosDaHora(arrivalTime) : null
+    const agoraBR = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).split(':').map(Number)
+    const chegadaMin = arrivalDate === hojeBrasil() ? Math.max(chegadaInformada ?? 0, agoraBR[0] * 60 + agoraBR[1]) : chegadaInformada
     const comAbertura = ajustarHorarios(semEnchimento.texto, chegadaMin)
     const semDepois = cortarDepoisDaVolta(comAbertura.texto, transportMode, departureTime)
     if (semDepois.tiradas.length) semEnchimento.tiradas.push(...semDepois.tiradas.map(x => `${x}: depois da hora de voltar`))
