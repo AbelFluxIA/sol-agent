@@ -23,6 +23,22 @@ const cache = new Map<string, Promise<Sugestao[]>>()
 const hoje = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
 
 // Cidade de uma coordenada (OpenStreetMap)
+// Bairro em que a posição fica ("Manaíra"), pelo OpenStreetMap. Serve para a Sol não confundir "perto de mim" com o centro da cidade.
+export async function bairroDaPosicao(lat: number, lng: number): Promise<string | null> {
+  try {
+    const r = await axios.get('https://nominatim.openstreetmap.org/reverse', {
+      params: { lat, lon: lng, format: 'json', zoom: 16, 'accept-language': 'pt-BR' },
+      headers: { 'User-Agent': 'Sol-assistente-de-viagem/1.0 (painel.tripsol.com.br)' },
+      timeout: 6000,
+    })
+    const a = r.data?.address ?? {}
+    const bairro = a.suburb || a.neighbourhood || a.quarter || a.city_district
+    return typeof bairro === 'string' && bairro.trim() ? bairro.trim().slice(0, 60) : null
+  } catch {
+    return null
+  }
+}
+
 export async function cidadeDaPosicao(lat: number, lng: number): Promise<string | null> {
   try {
     const r = await axios.get('https://nominatim.openstreetmap.org/reverse', {

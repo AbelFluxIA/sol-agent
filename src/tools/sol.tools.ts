@@ -139,13 +139,13 @@ NUNCA escreva apenas "viajante econômico" sem especificar o tipo de experiênci
     function: {
       name: 'buscar_sugestao_confiavel',
       description:
-        'Busca em tempo real (Google Search) por lugares/estabelecimentos reais e atualmente abertos perto do cliente. SEMPRE use em vez de responder de memória quando o cliente pedir recomendação de lugar específico em tempo real no modo Sol Guia (ex: "onde tem opção coberta perto", "restaurante aberto agora perto daqui"). NÃO use para perguntas sobre o roteiro já planejado.',
+        'Busca em tempo real (Google Search) por lugares/estabelecimentos reais e atualmente abertos perto do cliente. SEMPRE use em vez de responder de memória quando o cliente pedir recomendação de lugar específico em tempo real no modo Sol Guia (ex: "o que tem perto de mim agora", "onde jantar perto daqui", "farmácia aberta agora"). NÃO use para perguntas sobre o roteiro já planejado.',
       parameters: {
         type: 'object',
         properties: {
           pergunta: {
             type: 'string',
-            description: 'A pergunta do cliente reformulada como busca, incluindo destino/coordenadas se souber. Ex: "opções cobertas para chuva perto do Centro Histórico de João Pessoa"',
+            description: 'O que o cliente pediu NESTA mensagem, com as palavras dele, sem acrescentar nada. NÃO inclua bairro, ponto de referência nem cidade que ele não disse (o sistema já sabe a posição do celular). NÃO inclua coordenadas. NÃO acrescente exigências de conversas antigas (coberto, por causa da chuva, barato, tipo de comida) se ele não pediu agora. Ex.: cliente diz "o que tem de bom perto de mim agora?" → "o que tem de bom perto de mim agora"; cliente diz "e pra jantar?" depois de falar de Tambaú → "onde jantar em Tambaú".',
           },
         },
         required: ['pergunta'],

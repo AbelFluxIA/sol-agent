@@ -31,7 +31,8 @@ import {
 import prisma from '../services/database.service'
 import { trocarAtividade } from '../services/troca.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
-import { cidadeDaPosicao } from '../services/sugestoes.service'
+import { cidadeDaPosicao, bairroDaPosicao } from '../services/sugestoes.service'
+import { lerLugar, podeConsultarGoogle } from '../services/verificacao.service'
 import { sendWithTyping, sendHuman, sendHumanComBotoes, sendCtaButton, sendInteractiveButtons, sendImage } from '../services/whatsapp.service'
 import { guardarExtras, lerExtras, montarContexto, type Transporte } from '../services/roteiro-contexto.service'
 import { estaDesbloqueado } from '../services/equipe-estado'
@@ -372,13 +373,16 @@ function isInjectionAttempt(msg: string): boolean {
 // Onde a pessoa está: última posição do celular (mandada pelo app junto com a mensagem, ou pelo alfinete
 // de localização no WhatsApp). Em memória, vale 3 horas. Serve para a Guia responder sobre a cidade em que
 // a pessoa ESTÁ, e não sobre a do último roteiro (relato de 22/11: em Blumenau, a Guia indicou Pomerode).
-const posicoesRecentes = new Map<string, { lat: number; lng: number; cidade: string | null; em: number }>()
+const posicoesRecentes = new Map<string, { lat: number; lng: number; cidade: string | null; bairro?: string | null; em: number }>()
 async function lembrarPosicao(phone: string, lat: number, lng: number): Promise<void> {
   const antes = posicoesRecentes.get(phone)
-  // Mesma região (menos de ~1 km) e cidade já conhecida: só renova a hora
-  if (antes?.cidade && Math.abs(antes.lat - lat) < 0.01 && Math.abs(antes.lng - lng) < 0.01) { posicoesRecentes.set(phone, { ...antes, lat, lng, em: Date.now() }); return }
-  const cidade = await Promise.race([cidadeDaPosicao(lat, lng).catch(() => null), new Promise<null>(ok => setTimeout(() => ok(null), 4000))])
-  posicoesRecentes.set(phone, { lat, lng, cidade, em: Date.now() })
+  // Mesmo ponto (menos de ~300 m), com cidade e bairro já conhecidos: só renova a hora
+  if (antes?.cidade && antes.bairro !== undefined && Math.abs(antes.lat - lat) < 0.003 && Math.abs(antes.lng - lng) < 0.003) { posicoesRecentes.set(phone, { ...antes, lat, lng, em: Date.now() }); return }
+  const ate4s = <T>(p: Promise<T | null>) => Promise.race([p.catch(() => null), new Promise<null>(ok => setTimeout(() => ok(null), 4000))])
+  // Mesma região (menos de ~1 km): a cidade é a mesma; o bairro pode ter mudado
+  const mesmaRegiao = !!antes?.cidade && Math.abs(antes.lat - lat) < 0.01 && Math.abs(antes.lng - lng) < 0.01
+  const [cidade, bairro] = await Promise.all([mesmaRegiao ? antes!.cidade : ate4s(cidadeDaPosicao(lat, lng)), ate4s(bairroDaPosicao(lat, lng))])
+  posicoesRecentes.set(phone, { lat, lng, cidade, bairro, em: Date.now() })
   if (posicoesRecentes.size > 5000) posicoesRecentes.delete(posicoesRecentes.keys().next().value as string)
 }
 const cidadeBase = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s*[-,]\s*/)[0].trim()
@@ -450,7 +454,7 @@ export async function processMessage(
     const posValida = pos && Date.now() - pos.em < 3 * 3600_000 ? pos : null
     const outraCidade = !!posValida?.cidade && !!conversation.destination && cidadeBase(posValida.cidade) !== cidadeBase(conversation.destination)
     const ondeSection = posValida
-      ? `\n\n[ONDE O CLIENTE ESTÁ AGORA (posição do celular, há ${Math.max(0, Math.round((Date.now() - posValida.em) / 60000))} min): ${posValida.cidade ?? 'cidade não identificada'} (lat ${posValida.lat.toFixed(4)}, lng ${posValida.lng.toFixed(4)}).${outraCidade ? ` ATENÇÃO: ele NÃO está em ${conversation.destination}, a cidade do roteiro. Tudo o que for "perto", "aqui", "agora", "próximo", "outros lugares" ou "onde comer" é sobre ${posValida.cidade}. Diga o nome dessa cidade na resposta e NÃO indique lugares de ${conversation.destination}, a menos que ele peça.` : ''}]`
+      ? `\n\n[ONDE O CLIENTE ESTÁ AGORA (posição do celular, há ${Math.max(0, Math.round((Date.now() - posValida.em) / 60000))} min): ${posValida.cidade ?? 'cidade não identificada'}${posValida.bairro ? `, bairro ${posValida.bairro}` : ''} (lat ${posValida.lat.toFixed(4)}, lng ${posValida.lng.toFixed(4)}).${outraCidade ? ` ATENÇÃO: ele NÃO está em ${conversation.destination}, a cidade do roteiro. Tudo o que for "perto", "aqui", "agora", "próximo", "outros lugares" ou "onde comer" é sobre ${posValida.cidade}. Diga o nome dessa cidade na resposta e NÃO indique lugares de ${conversation.destination}, a menos que ele peça.` : ''}]`
       : ''
     const foraSection = !emViagem
       ? `\n\n[HOJE NÃO É DIA DO ROTEIRO: a viagem a ${conversation.destination ?? 'esse destino'} é de ${conversation.arrivalDate ?? '?'} a ${conversation.departureDate ?? '?'} e hoje é ${hojeBR}. NÃO fale como se ele estivesse em ${conversation.destination ?? 'lá'} hoje.${posValida ? '' : ' Você não sabe onde ele está: se ele pedir lugares "perto", "aqui" ou "agora", PERGUNTE em que cidade ou bairro está (ou peça para mandar a localização) antes de indicar qualquer lugar.'}]`
@@ -530,7 +534,7 @@ export async function processMessage(
     } else if (toolName === 'pedir_foto_story') {
       toolReply = await handlePedirFotoStory(phone, channel)
     } else if (toolName === 'buscar_sugestao_confiavel') {
-      toolReply = await handleBuscarSugestaoConfiavel(phone, toolArgs as BuscarSugestaoArgs, channel)
+      toolReply = await handleBuscarSugestaoConfiavel(phone, toolArgs as BuscarSugestaoArgs, channel, userMessage)
     } else if (toolName === 'reenviar_roteiro') {
       toolReply = await handleReenviarRoteiro(phone, channel)
     }
@@ -732,9 +736,45 @@ async function handlePedirFotoStory(phone: string, channel: Canal = 'whatsapp'):
 // ----------------------------------------------------------------
 // Handler: buscar_sugestao_confiavel (busca com grounding real para o modo Guia)
 // ----------------------------------------------------------------
-async function handleBuscarSugestaoConfiavel(phone: string, args: BuscarSugestaoArgs, channel: Canal = 'whatsapp'): Promise<string> {
+// Pergunta sobre o que há perto de onde a pessoa está ("perto de mim", "aqui perto", "por aqui")
+const FALA_DE_PERTO = /\b(perto|pr[oó]xim[oa]s?|por aqui|aqui (perto|por|na)|redondeza|arredores|nesta regi[aã]o|onde estou)\b/i
+// Pergunta sobre outro momento: aí "fechado agora" não tira o lugar da resposta
+const OUTRA_HORA = /\b(amanh[aã]|depois|mais tarde|hoje [aà] noite|no (almo[cç]o|jantar|fim de semana)|s[aá]bado|domingo|segunda|ter[cç]a|quarta|quinta|sexta|semana que vem)\b/i
+
+// Confere no Google Maps, na hora, cada lugar que a busca citou: sai da resposta o que está fechado agora ou longe
+// de onde a pessoa está (relato de 14/12: "o que tem perto de mim agora" trouxe dois lugares fechados, em outro bairro).
+// A consulta é de uso imediato: nada do Google Maps é gravado; a resposta guardada é o texto da busca, só com menos linhas.
+async function tirarFechadosELonge(texto: string, pos: { lat: number; lng: number; cidade: string | null }, soAbertos: boolean, phone: string): Promise<{ texto: string; ficaram: number; tirados: string[] }> {
+  const linhas = texto.split('\n')
+  const itens = linhas.map((l, i) => ({ i, nome: l.match(/^\s*[•\-*]\s*\*([^*\n]{2,80})\*/)?.[1]?.trim() ?? null })).filter(x => x.nome) as { i: number; nome: string }[]
+  if (!itens.length) return { texto, ficaram: 0, tirados: [] }
+  const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
+    const rad = (x: number) => (x * Math.PI) / 180, dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng)
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2
+    return 2 * 6371 * Math.asin(Math.sqrt(h))
+  }
+  const tirar = new Set<number>()
+  const tirados: string[] = []
+  await Promise.all(itens.slice(0, 5).map(async ({ i, nome }) => {
+    if (!podeConsultarGoogle()) return
+    try {
+      const lugar = await lerLugar(`${nome} ${pos.cidade ?? ''}`.trim(), pos, 'id,businessStatus,location,currentOpeningHours.openNow,regularOpeningHours.openNow')
+      if (!lugar) return // não achado no Google Maps: fica como veio
+      const fechouDeVez = lugar.estado === 'CLOSED_PERMANENTLY' || lugar.estado === 'CLOSED_TEMPORARILY'
+      const longe = !!lugar.ponto && km(pos, lugar.ponto) > 4
+      if (fechouDeVez || longe || (soAbertos && lugar.abertoAgora === false)) { tirar.add(i); tirados.push(`${nome} (${fechouDeVez ? 'fechou' : longe ? 'longe' : 'fechado agora'})`) }
+    } catch { /* sem conferência: fica como veio */ }
+  }))
+  if (tirados.length) log.info('busca por perto: lugares tirados da resposta', { phone, step: 'perto-conversa', data: { tirados, ficaram: itens.length - tirar.size } })
+  return { texto: linhas.filter((_, i) => !tirar.has(i)).join('\n'), ficaram: itens.length - tirar.size, tirados }
+}
+
+async function handleBuscarSugestaoConfiavel(phone: string, args: BuscarSugestaoArgs, channel: Canal = 'whatsapp', mensagemOriginal = ''): Promise<string> {
   const conversation = await getOrCreateConversation(phone)
-  const pergunta = dadoDoCliente(String(args?.pergunta ?? ''), 300)
+  // O que a pessoa escreveu vale mais que a pergunta reescrita pela IA, que já acrescentou bairro e exigência que ninguém pediu
+  const original = dadoDoCliente(mensagemOriginal.replace(/\[LOCALIZAÇÃO:[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim(), 300)
+  const reescrita = dadoDoCliente(String(args?.pergunta ?? '').replace(/\(?\s*lat(itude)?\s*[:=]?\s*-?\d+[.,]\d+\s*,?\s*(lng|lon|longitude)\s*[:=]?\s*-?\d+[.,]\d+\s*\)?/gi, ' ').replace(/\s+/g, ' ').trim(), 300)
+  const pergunta = original.length >= 12 && FALA_DE_PERTO.test(original) ? original : reescrita
   if (!pergunta) return responder(phone, channel, 'Me conta o que você procura e em que cidade, que eu vejo para você.')
   // A regra vale no servidor, não só no prompt: a busca de lugares em tempo real é da Guia Sol.
   // Segurança e saúde (delegacia, hospital, farmácia) funcionam para todo mundo.
@@ -747,16 +787,31 @@ async function handleBuscarSugestaoConfiavel(phone: string, args: BuscarSugestao
   const emViagem = !!conversation.arrivalDate && !!conversation.departureDate && conversation.arrivalDate <= hojeBR && hojeBR <= conversation.departureDate
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', hour: '2-digit', minute: '2-digit' })
   const orcamento = conversation.touristProfile?.match(/or[cç]amento\s+([^|,]+)/i)?.[1]?.trim()
+  // Com a posição do celular, a resposta é para já: só entra lugar aberto agora (a não ser que a pessoa fale de outro momento)
+  const soAbertos = !OUTRA_HORA.test(pergunta) && (!!posValida || /\b(agora|abert[oa]s?|neste momento)\b/i.test(pergunta))
   const contextHint = [
     posValida
-      ? `A pessoa está AGORA em ${posValida.cidade ?? 'local não identificado'}, nas coordenadas ${posValida.lat.toFixed(5)}, ${posValida.lng.toFixed(5)}. "Perto" quer dizer perto DESSAS coordenadas (até uns 2 km), no bairro em que elas ficam, não o centro da cidade.`
+      ? `A pessoa está AGORA em ${posValida.cidade ?? 'local não identificado'}${posValida.bairro ? `, no bairro ${posValida.bairro}` : ''}, nas coordenadas ${posValida.lat.toFixed(5)}, ${posValida.lng.toFixed(5)}. "Perto" quer dizer perto DESSAS coordenadas (até uns 2 km), ${posValida.bairro ? `em ${posValida.bairro} e nos bairros vizinhos` : 'no bairro em que elas ficam'}, não o centro da cidade. Se a pergunta citar outro bairro ou ponto de referência sem que a pessoa esteja indo para lá, vale a posição do celular.`
       : emViagem && conversation.destination ? `A pessoa está em viagem em ${conversation.destination}.` : conversation.destination ? `O roteiro mais recente da pessoa é de ${conversation.destination}, mas hoje ela pode estar em outro lugar: use a cidade que a pergunta disser.` : '',
-    `Agora é ${agora} (horário de Brasília): se a pergunta é sobre "agora" ou "aberto", diga para cada lugar se está aberto NESTE momento.`,
+    `Agora é ${agora} (horário de Brasília). ${soAbertos ? 'Cite SÓ lugar que esteja ABERTO neste momento e vá continuar aberto por pelo menos 1 hora; lugar fechado agora NÃO entra na resposta, nem com aviso de "fechado". Se não achar nenhum aberto, diga isso em uma frase, sem listar os fechados.' : 'Se a pergunta é sobre "agora" ou "aberto", diga para cada lugar se está aberto NESTE momento.'}`,
+    'Não acrescente exigência que a pessoa não pediu (lugar coberto, tipo de comida, faixa de preço), a não ser o orçamento informado abaixo.',
     orcamento ? `Orçamento da pessoa: ${orcamento}. ${/econ/i.test(orcamento) ? 'Indique só lugares baratos (refeição até R$ 45 por pessoa); nada de restaurante caro, rodízio ou gourmet.' : ''}` : '',
     conversation.groupType ? `Viaja: ${conversation.groupType}.` : '',
     'Comece direto pela resposta: sem "Oi", sem "Que legal que você está em...".',
   ].filter(Boolean).join(' ') || undefined
-  const result = await searchGroundedAnswer(pergunta, contextHint, phone)
+  let result = await searchGroundedAnswer(pergunta, contextHint, phone)
+  if (result && posValida) {
+    const conferido = await tirarFechadosELonge(result, posValida, soAbertos, phone)
+    if (conferido.tirados.length && conferido.ficaram === 0) {
+      // Tudo o que veio estava fechado ou longe: uma segunda busca, dizendo o que não serve
+      const outra = await searchGroundedAnswer(pergunta, `${contextHint} NÃO cite estes lugares, que já foram conferidos e não servem: ${conferido.tirados.join('; ')}.`, phone)
+      const conferida = outra ? await tirarFechadosELonge(outra, posValida, soAbertos, phone) : null
+      result = conferida && conferida.ficaram > 0 ? conferida.texto
+        : `Não achei lugar aberto agora perto de você que eu consiga confirmar.${channel === 'app' ? ' Na aba Guia, o botão "Por perto" mostra a lista do Google Maps na hora, com a distância de cada lugar.' : ' Vale olhar o Google Maps na região em que você está.'}`
+    } else {
+      result = conferido.texto
+    }
+  }
   const reply = result || 'Não consegui confirmar isso agora com segurança. Tenta perguntar de um jeito mais específico ou dá uma olhada direto no Google Maps por perto.'
   return responder(phone, channel, reply)
 }
