@@ -21,7 +21,7 @@ const iso = (d: Date) => d.toISOString().slice(0, 10)
 const avisoDeInicio = (phone: string, ate: string) => criarAviso(phone, {
   tipo: 'guia', nivel: 'info', chave: `guia-liberada:${ate}`,
   titulo: `A Guia Sol está liberada para você até ${dataBr(ate)}`,
-  texto: `Até ${dataBr(ate)} todo mundo usa a Guia Sol sem pagar. Durante a viagem, mande sua localização ou pergunte o que quiser sobre o roteiro.`,
+  texto: `Até ${dataBr(ate)} você usa a Guia Sol sem pagar. Durante a viagem, mande sua localização ou pergunte o que quiser sobre o roteiro.`,
   link: '/app/guia',
   validoAte: new Date(Date.now() + 7 * 86400000),
 }).catch(err => log.warn('aviso da Guia liberada falhou', { phone, step: 'guia-liberada', data: { error: (err as Error).message } }))
@@ -72,7 +72,7 @@ async function encerrarLiberacao(): Promise<number> {
     const fim = [iso(l.ate), hoje].sort()[0] // se a liberação foi encerrada antes da data, vale o dia de hoje
     await criarAviso(l.phone, {
       tipo: 'guia', nivel: 'info', chave: `guia-liberada-fim:${iso(l.ate)}`,
-      titulo: `A Guia Sol liberada para todos terminou em ${dataBr(fim)}`,
+      titulo: `A liberação da Guia Sol terminou em ${dataBr(fim)}`,
       texto: 'Seus roteiros e a conversa com a Sol continuam. A Guia Sol fica disponível para você ativar de novo quando quiser.',
       link: '/app/guia',
       validoAte: new Date(Date.now() + 7 * 86400000),
