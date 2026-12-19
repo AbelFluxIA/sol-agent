@@ -1,4 +1,4 @@
-// Guia Sol liberada para todo mundo por um período: só a data (sem banco), para qualquer serviço consultar.
+// Guia liberada para todo mundo por um período: só a data (sem banco), para qualquer serviço consultar.
 // A regra inteira está em guia-liberada.service.ts.
 const hojeBR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
 const DATA = /^\d{4}-\d{2}-\d{2}$/

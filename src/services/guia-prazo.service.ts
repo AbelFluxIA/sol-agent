@@ -1,4 +1,4 @@
-// Prazo da Guia Sol comprada (1 dia, vários dias ou 30 dias) ou ganha por crédito.
+// Prazo da Guia comprada (1 dia, vários dias ou 30 dias) ou ganha por crédito.
 // Regra (dono do produto, 22/11/2026, e RA-GUI-04): quem comprou fica com a Guia ativa até
 // o último dia do prazo, com ou sem viagem em andamento. A Guia avisa antes de terminar
 // (3 dias, véspera e último dia) e, quando termina, pergunta se a pessoa quer renovar;
@@ -63,7 +63,7 @@ async function avisarFimProximo(hoje: string): Promise<void> {
     const quando = faltam === 3 ? 'em 3 dias' : faltam === 1 ? 'amanhã' : 'hoje'
     await criarAviso(phone, {
       tipo: 'guia', nivel: 'atencao', chave: `guia-fim:${ate}:${faltam}`,
-      titulo: `Sua Guia Sol termina ${quando} (${dataBr(ate)})`,
+      titulo: `Sua Guia termina ${quando} (${dataBr(ate)})`,
       texto: `Quer continuar com a Guia? São ${oferta()}. O que você comprar agora começa a valer depois do dia ${dataBr(ate)}.`,
       link: LINK_RENOVAR,
       validoAte: new Date(`${hoje}T23:59:59-03:00`),
@@ -96,11 +96,11 @@ async function encerrarVencidas(hoje: string): Promise<number> {
       const texto = `Quer manter a Guia ativa? São ${oferta()}. Se preferir não renovar agora, tudo bem: seus roteiros e a conversa com a Sol continuam, e a Guia fica disponível para você assinar de novo quando quiser.`
       await criarAviso(phone, {
         tipo: 'guia', nivel: 'atencao', chave: `guia-terminou:${fim}`,
-        titulo: `Sua Guia Sol terminou em ${dataBr(fim)}`, texto, link: LINK_RENOVAR,
+        titulo: `Sua Guia terminou em ${dataBr(fim)}`, texto, link: LINK_RENOVAR,
         validoAte: new Date(Date.now() + 7 * 86400000),
       })
       // Fica também na conversa (app e histórico da Sol); o envio ao celular sai pelo aviso acima
-      await saveMessage(phone, 'assistant', `${nome && !/^(não|nao|viajante)$/i.test(nome) ? `*${nome}*, a` : 'A'} sua Guia Sol terminou em ${dataBr(fim)}. ${texto}\n\n${config.appPublicUrl}${LINK_RENOVAR}`)
+      await saveMessage(phone, 'assistant', `${nome && !/^(não|nao|viajante)$/i.test(nome) ? `*${nome}*, a` : 'A'} sua Guia terminou em ${dataBr(fim)}. ${texto}\n\n${config.appPublicUrl}${LINK_RENOVAR}`)
     } catch (err) {
       log.warn('aviso de Guia encerrada falhou', { phone, step: 'guia-prazo', data: { error: (err as Error).message } })
     }

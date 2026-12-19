@@ -66,7 +66,7 @@ __COMO_ATIVAR__
 
 const reais = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`
 const COMO_ATIVAR = `## Como eu ativo a Sol Guia?
-A Guia Sol custa R$ 9,90 por dia ou R$ 29,90 por 30 dias e vale a partir do pagamento, até o último dia do prazo, com ou sem viagem em andamento. Para assinar, a pessoa precisa ter pelo menos um roteiro gerado (qualquer um, inclusive de viagem que já passou). Se o cliente perguntar como assinar, ativar ou renovar, SEMPRE diga os dois preços e chame a tool ativar_guia, que manda o caminho. Se ele ainda não tem nenhum roteiro, explique que primeiro é preciso gerar um.`
+A Guia custa R$ 9,90 por dia ou R$ 29,90 por 30 dias e vale a partir do pagamento, até o último dia do prazo, com ou sem viagem em andamento. Para assinar, a pessoa precisa ter pelo menos um roteiro gerado (qualquer um, inclusive de viagem que já passou). Se o cliente perguntar como assinar, ativar ou renovar, SEMPRE diga os dois preços e chame a tool ativar_guia, que manda o caminho. Se ele ainda não tem nenhum roteiro, explique que primeiro é preciso gerar um.`
 
 // A base muda em dois pontos: os preços vêm das regras em vigor (uma tabela só, D-456) e, na conversa de quem
 // está no app baixado da loja, não há preço, compra nem Pix (D-393, D-403).
@@ -74,12 +74,12 @@ export function solKnowledge(semVenda = false): string {
   const r = config.regras
   if (semVenda) {
     return BASE
-      .replace('__PRECO_DO_ROTEIRO__', 'Nesta conversa a pessoa está no app baixado da loja. Não cite preço, valor, Pix nem forma de pagamento de roteiro ou da Guia, e não mande link de pagamento. Se perguntarem quanto custa, diga só que neste período os roteiros e a Guia Sol estão liberados no app, sem cobrança.')
+      .replace('__PRECO_DO_ROTEIRO__', 'Nesta conversa a pessoa está no app baixado da loja. Não cite preço, valor, Pix nem forma de pagamento de roteiro ou da Guia, e não mande link de pagamento. Se perguntarem quanto custa, diga só que neste período os roteiros e a Guia estão liberados no app, sem cobrança.')
       .replace('__PRECO_DA_GUIA__', '')
-      .replace('__COMO_ATIVAR__', '## Como eu ativo a Sol Guia?\nNo app, a Guia Sol fica na aba "Guia". Se perguntarem como ativar, chame a tool ativar_guia. Não cite preço.')
+      .replace('__COMO_ATIVAR__', '## Como eu ativo a Sol Guia?\nNo app, a Guia fica na aba "Guia". Se perguntarem como ativar, chame a tool ativar_guia. Não cite preço.')
   }
   return BASE
-    .replace('__PRECO_DO_ROTEIRO__', `- Sem a Guia Sol: ${r.roteirosGratisSemana} ${r.roteirosGratisSemana === 1 ? 'roteiro grátis' : 'roteiros grátis'} por semana, de 1 dia cada. Cada dia a mais custa ${reais(r.diaRoteiroPreco)}. Até ${r.maxDiasSemGuia} dias por roteiro.\n- Com a Guia Sol: até ${r.guiaRoteirosSemana} roteiros por semana, de até ${r.maxDiasComGuia} dias, sem cobrança por dia.\nO valor é o mesmo no app e no WhatsApp. O total aparece antes de o roteiro ser gerado.`)
+    .replace('__PRECO_DO_ROTEIRO__', `- Sem a Guia: ${r.roteirosGratisSemana} ${r.roteirosGratisSemana === 1 ? 'roteiro grátis' : 'roteiros grátis'} por semana, de 1 dia cada. Cada dia a mais custa ${reais(r.diaRoteiroPreco)}. Até ${r.maxDiasSemGuia} dias por roteiro.\n- Com a Guia: até ${r.guiaRoteirosSemana} roteiros por semana, de até ${r.maxDiasComGuia} dias, sem cobrança por dia.\nO valor é o mesmo no app e no WhatsApp. O total aparece antes de o roteiro ser gerado.`)
     .replace('__PRECO_DA_GUIA__', `, por ${reais(r.guiaPrecoDia)} por dia ou ${reais(r.guiaPrecoMes)} por 30 dias corridos (vale a partir da compra, até o último dia do prazo, com ou sem viagem em andamento; comprar de novo soma no fim do prazo; a Guia comprada num canal vale igual no outro)`)
     .replace('__COMO_ATIVAR__', COMO_ATIVAR)
 }

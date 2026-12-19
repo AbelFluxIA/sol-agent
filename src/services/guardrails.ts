@@ -96,6 +96,6 @@ export function conferirResposta(texto: string): { texto: string; barrado: 'vaza
   return { texto: semLinks, barrado: null, linksTirados: tirados }
 }
 
-// Busca em tempo real sem a Guia Sol: só o que é de segurança e saúde (a regra de emergência vale para todo mundo)
+// Busca em tempo real sem a Guia: só o que é de segurança e saúde (a regra de emergência vale para todo mundo)
 export const ehBuscaDeEmergencia = (pergunta: string) =>
   /delegacia|pol[ií]cia|hospital|upa\b|pronto[- ]socorro|pronto atendimento|emerg[eê]ncia|farm[aá]cia|samu|bombeiro|consulado|embaixada|ambul[aâ]ncia|m[eé]dico|posto de sa[uú]de|assalt|roub|furt|acidente|socorro/i.test(pergunta)

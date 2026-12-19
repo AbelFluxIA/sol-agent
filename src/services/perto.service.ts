@@ -1,4 +1,4 @@
-// "Perto de você agora" (Guia Sol): lugares abertos perto da pessoa, escolhidos pelo
+// "Perto de você agora" (Guia): lugares abertos perto da pessoa, escolhidos pelo
 // perfil dela e pela hora do dia. Vem do Google Maps (Places API, Nearby Search) NA HORA
 // e não é guardado (regra do Google: só o place_id pode ser gravado). O app mostra com
 // o crédito "Google Maps". Cada consulta é cobrada: há teto por pessoa e por dia.

@@ -10,12 +10,14 @@ import prisma from './database.service'
 import { config } from '../config'
 import { log } from '../logger'
 import { logApiUsage } from './usage.service'
+import { estadoComoDestino, nomeDoEstado, siglaDeEstado, ufDoDestino } from './weather.service'
 
 export interface Evento {
   titulo: string
   data: string        // AAAA-MM-DD (primeiro dia dentro do período)
   hora?: string       // HH:MM
   local?: string
+  cidade?: string     // cidade onde acontece (importa quando o destino é um estado inteiro)
   tipo?: string       // show, feira, congresso, festa, esporte, exposição, gastronomia, negócios...
   resumo?: string
   preco?: string
@@ -107,6 +109,18 @@ export async function fonteConfere(e: { titulo: string; fonte: string; data?: st
   } catch { return false }
 }
 
+// Estado citado no fim do lugar do evento: "Paratibe, Paulista - PE", "Centro (PE)", "Recife/PE"
+export function ufNoTexto(texto: string | undefined): string {
+  return siglaDeEstado(String(texto ?? '').match(/[-–,/(]\s*([A-Z]{2})\)?\s*$/)?.[1])
+}
+// O evento é de outro estado? (Visto em 18/12: viagem para a Paraíba recebeu "Hoje em Paraíba" com uma
+// festa em Paratibe, Paulista - PE, achada pelo nome parecido.) Sem estado conhecido dos dois lados, passa.
+export function eventoDeOutroEstado(e: { uf?: string; local?: string; cidade?: string }, ufDestino: string): boolean {
+  if (!ufDestino) return false
+  const ufEvento = siglaDeEstado(e.uf) || ufNoTexto(e.local) || ufNoTexto(e.cidade)
+  return !!ufEvento && ufEvento !== ufDestino
+}
+
 export async function eventosDaCidade(cidade: string, de: string, ate: string, phone?: string): Promise<Evento[]> {
   if (!cidade || !iso.test(de) || !iso.test(ate) || ate < de) return []
   const chave = normalizar(cidade)
@@ -117,14 +131,18 @@ export async function eventosDaCidade(cidade: string, de: string, ate: string, p
     if (guardado.length && (guardado[0].eventos?.length || await recente(chave, de, ate))) return guardado[0].eventos ?? []
   } catch { /* sem cache: busca */ }
 
-  const prompt = `Use o Google Search para listar eventos REAIS e CONFIRMADOS em ${cidade} entre ${de} e ${ate} (datas no formato AAAA-MM-DD).
+  const ufDestino = await ufDoDestino(cidade)
+  const ehEstado = !!estadoComoDestino(cidade)
+  const onde = ehEstado ? `no estado ${nomeDoEstado(ufDestino)} (${ufDestino}), Brasil` : ufDestino && !siglaDeEstado(cidade.match(/\s[-,]\s*([^-,]+)\s*$/)?.[1]) ? `em ${cidade} - ${ufDestino}` : `em ${cidade}`
+  const prompt = `Use o Google Search para listar eventos REAIS e CONFIRMADOS ${onde} entre ${de} e ${ate} (datas no formato AAAA-MM-DD).
 Inclua: shows, festivais, feiras, congressos e eventos de negócios, exposições, festas populares, eventos gastronômicos, jogos e eventos esportivos, programação cultural especial.
 Regras:
 - Só eventos com data dentro do período e com página de origem (site oficial, prefeitura, casa de shows, venda de ingressos ou imprensa). Sem fonte, não liste.
+- Só eventos que acontecem ${ehEstado ? 'dentro desse estado' : 'nessa cidade'}. Não liste evento de outra cidade ou de outro estado, mesmo que o nome do lugar seja parecido${ufDestino ? ` (o estado é ${nomeDoEstado(ufDestino)}, sigla ${ufDestino})` : ''}.
 - Não invente. Se não achar nada confirmado, responda [].
 - No máximo 8, os mais relevantes para quem visita a cidade. Resumo com até 100 caracteres.
 Responda SOMENTE com um array JSON, sem texto antes ou depois:
-[{"titulo":"...","data":"AAAA-MM-DD","hora":"HH:MM","local":"nome do lugar","tipo":"show|feira|congresso|negócios|festa|esporte|exposição|gastronomia|cultura","resumo":"até 140 caracteres","preco":"Grátis ou faixa de preço, se souber","fonte":"https://..."}]`
+[{"titulo":"...","data":"AAAA-MM-DD","hora":"HH:MM","local":"nome do lugar","cidade":"cidade onde acontece","uf":"sigla do estado, se for no Brasil","tipo":"show|feira|congresso|negócios|festa|esporte|exposição|gastronomia|cultura","resumo":"até 140 caracteres","preco":"Grátis ou faixa de preço, se souber","fonte":"https://..."}]`
 
   try {
     const r = await axios.post(
@@ -150,7 +168,8 @@ Responda SOMENTE com um array JSON, sem texto antes ou depois:
         const data = txt(e?.data, 10)
         const fonte = txt(e?.fonte, 400)
         if (!titulo || !data || !iso.test(data) || data < de || data > ate || !fonte || !/^https?:\/\//i.test(fonte)) return null
-        return { titulo, data, hora: /^\d{2}:\d{2}$/.test(String(e?.hora ?? '')) ? e.hora : undefined, local: txt(e?.local, 120), tipo: txt(e?.tipo, 30), resumo: txt(e?.resumo, 200), preco: txt(e?.preco, 60), fonte }
+        if (eventoDeOutroEstado({ uf: txt(e?.uf, 4), local: txt(e?.local, 120), cidade: txt(e?.cidade, 80) }, ufDestino)) return null
+        return { titulo, data, hora: /^\d{2}:\d{2}$/.test(String(e?.hora ?? '')) ? e.hora : undefined, local: txt(e?.local, 120), cidade: txt(e?.cidade, 80), tipo: txt(e?.tipo, 30), resumo: txt(e?.resumo, 200), preco: txt(e?.preco, 60), fonte }
       })
       .filter((e): e is Evento => !!e)
       .slice(0, 10)

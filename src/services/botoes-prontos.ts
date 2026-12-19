@@ -70,7 +70,7 @@ const COM_ROTEIRO: BotaoPronto[] = [
   { texto: 'Como chegar' },
 ]
 
-// Conversa da Sol (aba Sol): planejar e conversar. Conversa da Guia (aba Guia Sol): acompanhar a viagem
+// Conversa da Sol (aba Sol): planejar e conversar. Conversa da Guia (aba Guia): acompanhar a viagem
 // em tempo real. Cada uma abre com os seus botões (D-262); app antigo, que não diz o modo, recebe os de sempre.
 const POR_MODO: Record<'sol' | 'guia', { sem: BotaoPronto[]; com: BotaoPronto[] }> = {
   sol: {

@@ -1,5 +1,5 @@
 // Modo da equipe (pedido de 03/12/2026): cada conta de administração tem um botão "Desbloquear recursos".
-// Ligado: roteiros sem limite e sem cobrança, Guia Sol ativa sem pagamento, conversa sem limite diário e os
+// Ligado: roteiros sem limite e sem cobrança, Guia ativa sem pagamento, conversa sem limite diário e os
 // recursos da V2 visíveis. Desligado: a conta volta a ser de usuário comum (a Guia só fica se houver prazo pago).
 import { config } from '../config'
 import { log } from '../logger'
@@ -34,7 +34,7 @@ export async function definirDesbloqueio(phone: string, ligado: boolean): Promis
   await prisma.$executeRaw`insert into public.sol_equipe (phone, desbloqueado) values (${conv.phone}, ${ligado})
     on conflict (phone) do update set desbloqueado = ${ligado}, atualizado_em = now()`
   marcarDesbloqueado(conv.phone, ligado)
-  // Guia Sol: ligada sem pagamento no modo desbloqueado; ao bloquear, só continua se houver prazo pago valendo
+  // Guia: ligada sem pagamento no modo desbloqueado; ao bloquear, só continua se houver prazo pago valendo
   const guia = ligado ? true : await temGuiaPaga(conv.phone)
   if (conv.hasCompanion !== guia) await prisma.conversation.update({ where: { phone: conv.phone }, data: { hasCompanion: guia } })
   log.info(`equipe: recursos ${ligado ? 'desbloqueados' : 'bloqueados (modo de usuário comum)'}`, { phone: conv.phone, step: 'equipe' })

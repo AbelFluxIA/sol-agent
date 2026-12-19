@@ -2,7 +2,7 @@
 // - Cada pessoa tem um link de convite (o referralCode da conversa).
 // - Quem conclui o cadastro pelo link fica ligado a quem convidou e ganha 1 dia de Guia.
 // - Convertido = cadastro pelo link + primeiro roteiro com data futura pronto.
-// - Patamares de quem convida: 3 convertidos = 1 dia de Guia; 10 = 3 dias; 25 = Embaixador Sol.
+// - Patamares de quem convida: 3 convertidos = 1 dia de Guia; 10 = 3 dias; 25 = Embaixador.
 //   O crédito de patamar libera 24 h depois.
 // - Crédito vale 30 dias (o que vence primeiro é usado primeiro); resgate de até
 //   3 dias por viagem e 5 por mês. A Guia resgatada vale até o fim dos dias e desliga sozinha.
@@ -120,7 +120,7 @@ export async function resgatarDiasGuia(phone: string, dias: number): Promise<{ o
   if (!viagem?.arrivalDate) return { ok: false, erro: 'O dia de Guia vale para uma viagem com data futura. Crie o roteiro da viagem primeiro.' }
   // Guia liberada para todos: não gasta crédito em dia que já é grátis
   const liberada = guiaLiberadaAte(phone)
-  if (liberada && [viagem.arrivalDate, hoje].sort().pop()! <= liberada) return { ok: false, erro: `A Guia Sol está liberada até ${liberada.slice(8, 10)}/${liberada.slice(5, 7)}. Guarde seus dias para uma viagem depois dessa data.` }
+  if (liberada && [viagem.arrivalDate, hoje].sort().pop()! <= liberada) return { ok: false, erro: `A Guia está liberada até ${liberada.slice(8, 10)}/${liberada.slice(5, 7)}. Guarde seus dias para uma viagem depois dessa data.` }
 
   const [naViagem, noMes] = await Promise.all([
     prisma.$queryRaw<{ n: number }[]>`select coalesce(sum(dias), 0)::int as n from public.sol_resgates_guia where phone = ${phone} and itinerary_id = ${viagem.id}`,

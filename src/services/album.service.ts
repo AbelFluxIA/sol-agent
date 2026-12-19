@@ -145,7 +145,7 @@ export async function getAlbum(phone: string): Promise<{
 }
 
 // ─── Regra do mural/álbum ─────────────────────────────────────────────────────
-// Enviar fotos é recurso da Guia Sol e só durante a viagem (chegada ≤ hoje ≤ volta).
+// Enviar fotos é recurso da Guia e só durante a viagem (chegada ≤ hoje ≤ volta).
 // Depois que a viagem acaba, a pessoa só vê, apaga e compartilha.
 export type MotivoBloqueio = 'sem_guia' | 'sem_viagem' | 'viagem_encerrada'
 export interface EstadoAlbum {
@@ -176,7 +176,7 @@ export async function estadoDoAlbum(phone: string): Promise<EstadoAlbum> {
 }
 
 export const MENSAGEM_BLOQUEIO: Record<MotivoBloqueio, string> = {
-  sem_guia: 'As fotos do álbum são um recurso da Guia Sol. Ative a Guia na sua viagem para guardar fotos aqui.',
+  sem_guia: 'As fotos do álbum são um recurso da Guia. Ative a Guia na sua viagem para guardar fotos aqui.',
   sem_viagem: 'O álbum recebe fotos durante a viagem. Quando ela começar, é só mandar.',
   viagem_encerrada: 'Essa viagem já terminou: você pode ver, apagar e compartilhar as fotos, mas não enviar novas.',
 }

@@ -17,7 +17,7 @@ export async function confirmarPagamento(ref: string, metodo: string | null): Pr
         .catch(err => log.error('erro ao gerar roteiro pago', err, { phone: p.phone, data: { ref } }))
     } else {
       const ate = await liberarGuia(p.phone, p.tipo === 'guia_mes' ? 30 : p.dias)
-      await avisarPagamento(p.phone, `Pagamento de ${reais(p.valor_centavos)} confirmado ✅ A Guia Sol está ativa até ${dataBr(ate)}. É só me chamar durante a viagem.`)
+      await avisarPagamento(p.phone, `Pagamento de ${reais(p.valor_centavos)} confirmado ✅ A Guia está ativa até ${dataBr(ate)}. É só me chamar durante a viagem.`)
     }
   } catch (err) {
     log.error('pagamento confirmado, mas a entrega falhou', err, { phone: p.phone, step: 'pagamento', data: { ref } })

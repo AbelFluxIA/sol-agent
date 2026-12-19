@@ -158,7 +158,7 @@ export async function responderOfertaGuia(
   // Fora do modo teste, conversa nunca ativa a Guia (RA-GER-04): sem link configurado, avisa.
   if (!config.demoFreeMode && !config.companionPaymentLink) {
     log.error('COMPANION_PAYMENT_LINK não configurado', new Error('missing payment link'), { phone })
-    const msg = 'A ativação da Guia Sol está indisponível agora. Tente de novo mais tarde.'
+    const msg = 'A ativação da Guia está indisponível agora. Tente de novo mais tarde.'
     return { resultado: 'sem_link', textos: [await responder(phone, channel, msg, 600)] }
   }
   if (config.demoFreeMode) {
@@ -178,7 +178,7 @@ export async function responderOfertaGuia(
   } catch (err) {
     log.error('erro ao criar cobrança da Guia', err, { phone })
   }
-  const payText = `Perfeito! A Guia Sol por 30 dias sai por ${reais(precoUnitario('guia_mes'))}. Toque no botão abaixo para ativar:`
+  const payText = `Perfeito! A Guia por 30 dias sai por ${reais(precoUnitario('guia_mes'))}. Toque no botão abaixo para ativar:`
   await saveMessage(phone, 'assistant', `${payText}\n${linkGuia}`)
   if (channel === 'whatsapp') {
     try {
@@ -419,8 +419,8 @@ export async function processMessage(
   if (limite > 0 && !estaDesbloqueado(phone) && (await contarMensagensDeHoje(phone)) >= limite) {
     await saveMessage(phone, 'user', userMessage)
     const aviso = conversation.hasCompanion
-      ? `Você chegou ao limite de hoje da Guia Sol (${limite} mensagens). Amanhã eu volto a responder. Seu roteiro, o mapa e os telefones úteis continuam disponíveis. Em emergência, use o SOS ou ligue 190.`
-      : `Você chegou ao limite de ${limite} mensagens de hoje na conversa grátis. Amanhã eu volto a responder. Com a Guia Sol a conversa não tem esse limite. Em emergência, use o SOS ou ligue 190.`
+      ? `Você chegou ao limite de hoje da Guia (${limite} mensagens). Amanhã eu volto a responder. Seu roteiro, o mapa e os telefones úteis continuam disponíveis. Em emergência, use o SOS ou ligue 190.`
+      : `Você chegou ao limite de ${limite} mensagens de hoje na conversa grátis. Amanhã eu volto a responder. Com a Guia a conversa não tem esse limite. Em emergência, use o SOS ou ligue 190.`
     log.info('limite diário de mensagens', { phone, data: { limite, channel } })
     await responder(phone, channel, aviso)
     if (channel === 'app') return aviso
@@ -654,7 +654,7 @@ export async function receberFoto(
 // Handler: trocar_parada (a Guia troca UMA parada do roteiro pela conversa, com o mesmo serviço do botão "Trocar" do app)
 async function handleTrocarParada(phone: string, args: { parada?: string; dia?: number; pedido?: string }, channel: Canal = 'whatsapp'): Promise<string> {
   const conversation = await getOrCreateConversation(phone)
-  if (!conversation.hasCompanion) return responder(phone, channel, 'Trocar parada pela conversa é um recurso da Guia Sol. No app, você pode abrir o roteiro e ver as opções.', 500)
+  if (!conversation.hasCompanion) return responder(phone, channel, 'Trocar parada pela conversa é um recurso da Guia. No app, você pode abrir o roteiro e ver as opções.', 500)
   const itinerary = await getLatestItinerary(phone)
   if (!itinerary?.rawItinerary) return responder(phone, channel, 'Não achei um roteiro seu para mexer. Quer montar um?', 500)
   const { linhas, paradas } = lerParadasDoTexto(itinerary.rawItinerary)
@@ -688,20 +688,20 @@ async function handleAtivarGuia(phone: string, channel: Canal = 'whatsapp'): Pro
   const precos = `R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia ou R$ ${config.regras.guiaPrecoMes.toFixed(2).replace('.', ',')} por 30 dias`
   if (channel === 'app' && estaNoAppDeLoja(phone)) {
     return responder(phone, channel, conversation.hasCompanion
-      ? 'A Guia Sol já está ativa para você. ☀️ É só falar comigo pela aba Guia.'
-      : 'No app, a Guia Sol fica na aba Guia. Abra por lá para ver se ela está disponível para você.', 600)
+      ? 'A Guia já está ativa para você. ☀️ É só falar comigo pela aba Guia.'
+      : 'No app, a Guia fica na aba Guia. Abra por lá para ver se ela está disponível para você.', 600)
   }
   if (conversation.hasCompanion) {
     const g = await estadoDaGuia(phone, true).catch(() => null)
     const ate = g?.ate ? ` até ${g.ate.slice(8, 10)}/${g.ate.slice(5, 7)}` : ''
-    return responder(phone, channel, `A Guia Sol já está ativa para você${ate}. ☀️ Se quiser somar mais dias (${precos}), é por aqui:\n${linkGuia}`, 600)
+    return responder(phone, channel, `A Guia já está ativa para você${ate}. ☀️ Se quiser somar mais dias (${precos}), é por aqui:\n${linkGuia}`, 600)
   }
 
   if (!hasTripActive(conversation.departureDate, conversation.hasPaid)) {
     // Viagem encerrada: a Guia de 30 dias vale com ou sem viagem, e quem já tem roteiro pode assinar de novo
     const msg = conversation.departureDate
-      ? `Você pode assinar a Guia Sol de novo quando quiser: ${precos}, valendo a partir do pagamento, com ou sem viagem em andamento. É por aqui:\n${linkGuia}`
-      : 'Para ativar a Guia Sol você precisa ter um roteiro. Vamos montar um primeiro?'
+      ? `Você pode assinar a Guia de novo quando quiser: ${precos}, valendo a partir do pagamento, com ou sem viagem em andamento. É por aqui:\n${linkGuia}`
+      : 'Para ativar a Guia você precisa ter um roteiro. Vamos montar um primeiro?'
     return responder(phone, channel, msg, 600)
   }
 
@@ -781,10 +781,10 @@ async function handleBuscarSugestaoConfiavel(phone: string, args: BuscarSugestao
   const reescrita = dadoDoCliente(String(args?.pergunta ?? '').replace(/\(?\s*lat(itude)?\s*[:=]?\s*-?\d+[.,]\d+\s*,?\s*(lng|lon|longitude)\s*[:=]?\s*-?\d+[.,]\d+\s*\)?/gi, ' ').replace(/\s+/g, ' ').trim(), 300)
   const pergunta = original.length >= 12 && FALA_DE_PERTO.test(original) ? original : reescrita
   if (!pergunta) return responder(phone, channel, 'Me conta o que você procura e em que cidade, que eu vejo para você.')
-  // A regra vale no servidor, não só no prompt: a busca de lugares em tempo real é da Guia Sol.
+  // A regra vale no servidor, não só no prompt: a busca de lugares em tempo real é da Guia.
   // Segurança e saúde (delegacia, hospital, farmácia) funcionam para todo mundo.
   if (!conversation.hasCompanion && !ehBuscaDeEmergencia(pergunta)) {
-    return responder(phone, channel, `Indicar lugares em tempo real é um recurso da Guia Sol. Você ativa por aqui: ${config.appPublicUrl}/app/guia\n\nSem a Guia eu sigo ajudando com dúvidas gerais de viagem e com um roteiro novo. Em emergência, ligue 190 (polícia), 192 (SAMU) ou 193 (bombeiros).`, 500)
+    return responder(phone, channel, `Indicar lugares em tempo real é um recurso da Guia. Você ativa por aqui: ${config.appPublicUrl}/app/guia\n\nSem a Guia eu sigo ajudando com dúvidas gerais de viagem e com um roteiro novo. Em emergência, ligue 190 (polícia), 192 (SAMU) ou 193 (bombeiros).`, 500)
   }
   const pos = posicoesRecentes.get(phone)
   const posValida = pos && Date.now() - pos.em < 3 * 3600_000 ? pos : null
@@ -1108,10 +1108,10 @@ async function handleConsultarCreditos(phone: string, channel: Canal = 'whatsapp
   const linhasInd = ind ? [
     `👥 *${plural(ind.convidados, 'amigo entrou', 'amigos entraram')}* pelo seu link`,
     `✅ *${plural(ind.convertidos, 'convertido', 'convertidos')}*: cadastro feito e primeiro roteiro criado`,
-    ind.diasGuia.disponiveis > 0 ? `🧭 *${plural(ind.diasGuia.disponiveis, 'dia', 'dias')} de Guia Sol* para usar` : '',
+    ind.diasGuia.disponiveis > 0 ? `🧭 *${plural(ind.diasGuia.disponiveis, 'dia', 'dias')} de Guia* para usar` : '',
     ind.proximoPatamar ? (ind.proximoPatamar.dias > 0
-      ? `Faltam ${plural(ind.proximoPatamar.faltam, 'amigo convertido', 'amigos convertidos')} para você ganhar ${plural(ind.proximoPatamar.dias, 'dia', 'dias')} de Guia Sol.`
-      : `Faltam ${plural(ind.proximoPatamar.faltam, 'amigo convertido', 'amigos convertidos')} para você virar Embaixador Sol.`) : '',
+      ? `Faltam ${plural(ind.proximoPatamar.faltam, 'amigo convertido', 'amigos convertidos')} para você ganhar ${plural(ind.proximoPatamar.dias, 'dia', 'dias')} de Guia.`
+      : `Faltam ${plural(ind.proximoPatamar.faltam, 'amigo convertido', 'amigos convertidos')} para você virar Embaixador.`) : '',
   ].filter(Boolean) : []
 
   const msg = `*${name || 'Você'}*, aqui estão seus dados:

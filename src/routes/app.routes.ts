@@ -288,7 +288,7 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       // Condições comerciais atuais (o app mostra; quem decide é o bot)
       ofertas: {
         gratisDuranteTeste: config.demoFreeMode,
-        guiaPreco: guiaLiberadaAte(phone) ? 'Liberada por tempo limitado' : config.demoFreeMode ? 'Período grátis' : loja ? 'Acompanhamento na viagem' : `A partir de R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia`,
+        guiaPreco: guiaLiberadaAte(phone) ? 'Liberada por tempo limitado' : config.demoFreeMode ? (loja ? 'Sem cobrança até 31/12/2026' : 'Hoje com desconto: R$ 0,00') : loja ? 'Acompanhamento na viagem' : `A partir de R$ ${config.regras.guiaPrecoDia.toFixed(2).replace('.', ',')} por dia`,
         // semCompra: o app não mostra preço, botão de compra nem Pix (apps de loja)
         semCompra: !!loja,
       },
@@ -479,7 +479,7 @@ router.post(
     const foto = req.body
     if (!Buffer.isBuffer(foto) || foto.length < 500) { res.status(400).json({ error: 'Foto vazia' }); return }
     const mimeType = String(req.headers['content-type'] || 'image/jpeg').split(';')[0]
-    // Regra do mural: foto só com a Guia Sol e durante a viagem
+    // Regra do mural: foto só com a Guia e durante a viagem
     const estado = await estadoDoAlbum(phone)
     if (!estado.podeEnviar) { res.status(403).json({ error: MENSAGEM_BLOQUEIO[estado.motivo!], motivo: estado.motivo }); return }
     try {
@@ -539,8 +539,8 @@ router.post('/api/app/roteiro/trocar', clientAuthMiddleware, async (req: Request
   const nome = typeof b.nome === 'string' ? cortar(b.nome, 200) : ''
   const motivo = MOTIVOS_DE_TROCA.includes(b.motivo) ? b.motivo : 'outro'
   if (!id || !Number.isInteger(dia) || dia < 0 || dia > 30 || !Number.isInteger(indice) || indice < 0 || indice > 40) { res.status(400).json({ error: 'Informe a atividade' }); return }
-  // Trocar atividade é recurso da Guia Sol (RA-ROT-07)
-  if (!(await getOrCreateConversation(phone)).hasCompanion) { res.status(403).json({ error: 'Trocar atividade é um recurso da Guia Sol.' }); return }
+  // Trocar atividade é recurso da Guia (RA-ROT-07)
+  if (!(await getOrCreateConversation(phone)).hasCompanion) { res.status(403).json({ error: 'Trocar atividade é um recurso da Guia.' }); return }
   if (excedeu('troca-roteiro', phone, 3, 60_000)) { res.status(429).json({ error: 'Muitas trocas em seguida. Espere um minuto e tente de novo.' }); return }
   if (!podeHoje('troca-roteiro', `${phone}:${id}`, 12)) { res.status(429).json({ error: 'Muitas trocas neste roteiro por hoje. Tente amanhã ou peça pela conversa com a Sol.' }); return }
   try {
@@ -603,7 +603,7 @@ router.get('/api/app/local-info', clientAuthMiddleware, async (req: Request, res
 })
 
 // ─── GET /api/app/perto ──────────────────────────────────────────────────────
-// "Perto de você agora" (Guia Sol): lugares abertos perto da pessoa, pelo perfil e pela hora.
+// "Perto de você agora" (Guia): lugares abertos perto da pessoa, pelo perfil e pela hora.
 // Direto do Google Maps, na hora, sem guardar. Sem a Guia responde 403 (o app mostra o cadeado).
 router.get('/api/app/perto', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
@@ -611,7 +611,7 @@ router.get('/api/app/perto', clientAuthMiddleware, async (req: Request, res: Res
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) { res.status(400).json({ error: 'Informe a posição' }); return }
   try {
     const conv = await getOrCreateConversation(phone)
-    if (!conv.hasCompanion) { res.status(403).json({ error: 'Recurso da Guia Sol', motivo: 'sem_guia' }); return }
+    if (!conv.hasCompanion) { res.status(403).json({ error: 'Recurso da Guia', motivo: 'sem_guia' }); return }
     if (!podeHoje('perto', phone, 24)) { res.status(429).json({ error: 'Muitas consultas por hoje. Pergunte à Sol na conversa.' }); return }
     // Não repete o que já está no roteiro de hoje
     const it = await getLatestItinerary(phone)
@@ -793,7 +793,7 @@ router.post(
       const v = await viagemDaPessoa(phone, Number(req.query.viagem))
       if (!v) { res.status(404).json({ error: 'Viagem não encontrada' }); return }
       if (!v.ja_aconteceu) { res.status(409).json({ error: 'Nesta viagem as fotos entram pelo álbum, durante a viagem.' }); return }
-      // Mesma regra do álbum: guardar fotos é recurso da Guia Sol
+      // Mesma regra do álbum: guardar fotos é recurso da Guia
       const conv = await getOrCreateConversation(phone)
       if (!conv.hasCompanion) { res.status(403).json({ error: MENSAGEM_BLOQUEIO.sem_guia, motivo: 'sem_guia' }); return }
       if (!podeHoje('foto-viagem', phone, 80)) { res.status(429).json({ error: 'Você chegou ao limite de fotos de hoje. Amanhã libera de novo.' }); return }
@@ -853,7 +853,7 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
   const maxDias = conv.hasCompanion ? config.regras.maxDiasComGuia : config.regras.maxDiasSemGuia
   const dias = diasDaViagem(b.chegada, b.saida) // sair hoje e voltar amanhã = 1 dia
   if (dias > maxDias) {
-    res.status(400).json({ error: conv.hasCompanion ? `Com a Guia, o roteiro pode ter até ${maxDias} dias` : `Sem a Guia Sol, o roteiro pode ter até ${maxDias} dias. Com a Guia, até 7.` }); return
+    res.status(400).json({ error: conv.hasCompanion ? `Com a Guia, o roteiro pode ter até ${maxDias} dias` : `Sem a Guia, o roteiro pode ter até ${maxDias} dias. Com a Guia, até 7.` }); return
   }
   // RA-ROT-02: sem a Guia, dias além do grátis são pagos. O app mostra o valor e abre o pagamento.
   const preco = await precoDoRoteiro(phone, dias)
@@ -905,8 +905,8 @@ router.post('/api/app/traduzir', clientAuthMiddleware, async (req: Request, res:
   const { texto, para, de } = req.body ?? {}
   if (typeof texto !== 'string' || !texto.trim() || texto.length > 2000) { res.status(400).json({ error: 'Texto vazio ou longo demais' }); return }
   if (typeof para !== 'string' || !IDIOMAS[para]) { res.status(400).json({ error: 'Idioma não suportado' }); return }
-  // RA-TRA-01: o tradutor é recurso da Guia Sol. A regra vale aqui, não só na tela do app.
-  if (!(await getOrCreateConversation(phone)).hasCompanion) { res.status(403).json({ error: 'O tradutor é um recurso da Guia Sol.', motivo: 'sem_guia' }); return }
+  // RA-TRA-01: o tradutor é recurso da Guia. A regra vale aqui, não só na tela do app.
+  if (!(await getOrCreateConversation(phone)).hasCompanion) { res.status(403).json({ error: 'O tradutor é um recurso da Guia.', motivo: 'sem_guia' }); return }
   if (!podeHoje('traduzir', phone, config.regras.tradutorMensagensDia)) { res.status(429).json({ error: `Limite de ${config.regras.tradutorMensagensDia} traduções por dia. Amanhã libera de novo.` }); return }
   try {
     res.json(await traduzir(texto.trim(), para, typeof de === 'string' ? de : undefined))

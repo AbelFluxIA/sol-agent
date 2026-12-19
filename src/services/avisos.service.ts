@@ -1,11 +1,11 @@
-// Avisos da Guia Sol: comunicados escritos pela equipe (por cidade) e avisos automáticos
+// Avisos da Guia: comunicados escritos pela equipe (por cidade) e avisos automáticos
 // para quem está em viagem com a Guia (tempo ruim hoje, evento hoje na cidade, parada do
 // roteiro que consta fechada). Os automáticos são avaliados quando o app pede os avisos
 // (no máximo uma vez por hora por pessoa) e também pelo job de 30 em 30 min, que manda
 // pelo WhatsApp dentro das regras: no máximo 3 por dia, das 8h às 21h, e só com a conversa
 // aberta nas últimas 24 h (fora disso o WhatsApp exige mensagem modelo paga).
 import prisma, { getOrCreateConversation, getLatestItinerary, getLastUserMessageAt, getActiveCompanions } from './database.service'
-import { geocodeDestination, getWeatherData } from './weather.service'
+import { geocodeDestination, getWeatherData, emLugar, estadoComoDestino } from './weather.service'
 import { eventosDaCidade } from './eventos.service'
 import { lerLugar, abertoEm, podeConsultarGoogle } from './verificacao.service'
 import { lerParadas, ehLogistica, minutos } from './roteiro-texto'
@@ -53,7 +53,7 @@ export async function alertasUrgentesDaCidade(destino: string): Promise<{ titulo
   return (await comunicadosAtivos([cidade, destino])).filter(c => c.nivel === 'urgente' && c.cidade).map(c => ({ titulo: c.titulo, texto: c.texto, link: c.link }))
 }
 
-// ─── Avisos automáticos (Guia Sol, durante a viagem) ─────────────────────────
+// ─── Avisos automáticos (Guia, durante a viagem) ─────────────────────────
 export async function criarAviso(phone: string, a: { tipo: string; nivel: Nivel; titulo: string; texto: string; link?: string | null; chave: string; validoAte?: Date }): Promise<void> {
   await prisma.$executeRaw`
     insert into public.sol_avisos (phone, tipo, nivel, titulo, texto, link, chave, valido_ate)
@@ -75,6 +75,7 @@ export async function avaliarAvisos(phone: string): Promise<void> {
     if (!conv.hasCompanion || !conv.destination || !conv.arrivalDate || !conv.departureDate || conv.arrivalDate > hoje || conv.departureDate < hoje) return
     const destino = conv.destination
     const cidade = destino.split(/\s*-\s*/)[0]
+    const ehEstado = !!estadoComoDestino(destino)
 
     // 1. Alerta oficial do INMET em vigor para a cidade (texto do próprio INMET)
     let temAlertaOficial = false
@@ -101,8 +102,8 @@ export async function avaliarAvisos(phone: string): Promise<void> {
       const prob = Number((w as any)?.daily?.precipitation_probability_max?.[0] ?? 0)
       tempoHoje = [95, 96, 99].includes(codigo) ? 'tempestade prevista' : mm >= 20 ? 'chuva forte' : mm >= 3 ? 'chuva em parte do dia' : mm > 0.2 ? 'possibilidade de garoa' : codigo <= 2 ? 'tempo firme' : 'tempo nublado, sem chuva'
       if (!temAlertaOficial) {
-        if ([95, 96, 99].includes(codigo)) await criar(phone, { tipo: 'clima', nivel: 'urgente', chave: `clima:${hoje}:tempestade`, titulo: `Tempestade prevista hoje em ${cidade}`, texto: 'Há previsão de tempestade com raios. Prefira programas cobertos e evite praia, trilha e áreas abertas. No seu roteiro, as paradas ao ar livre têm a opção "Se chover".', link: '/app/hoje' })
-        else if (mm >= 20 || (mm >= 10 && prob >= 70)) await criar(phone, { tipo: 'clima', nivel: 'atencao', chave: `clima:${hoje}:chuva`, titulo: `Chuva forte hoje em ${cidade}`, texto: 'A previsão é de chuva forte hoje. Leve guarda-chuva e veja no roteiro a opção "Se chover" das paradas ao ar livre. Se quiser, troque a atividade por uma coberta.', link: '/app/hoje' })
+        if ([95, 96, 99].includes(codigo)) await criar(phone, { tipo: 'clima', nivel: 'urgente', chave: `clima:${hoje}:tempestade`, titulo: `Tempestade prevista hoje ${emLugar(cidade)}`, texto: 'Há previsão de tempestade com raios. Prefira programas cobertos e evite praia, trilha e áreas abertas. No seu roteiro, as paradas ao ar livre têm a opção "Se chover".', link: '/app/hoje' })
+        else if (mm >= 20 || (mm >= 10 && prob >= 70)) await criar(phone, { tipo: 'clima', nivel: 'atencao', chave: `clima:${hoje}:chuva`, titulo: `Chuva forte hoje ${emLugar(cidade)}`, texto: 'A previsão é de chuva forte hoje. Leve guarda-chuva e veja no roteiro a opção "Se chover" das paradas ao ar livre. Se quiser, troque a atividade por uma coberta.', link: '/app/hoje' })
       }
     } catch { /* sem previsão: segue */ }
 
@@ -116,7 +117,7 @@ export async function avaliarAvisos(phone: string): Promise<void> {
         .filter(e => { const m = e.hora ? minutos(e.hora) : null; return m !== null ? m >= agoraMin + 30 : agoraMin < 12 * 60 })
         .slice(0, 2)
       eventosHoje = eventos.length
-      for (const e of eventos) await criar(phone, { tipo: 'evento', nivel: 'info', chave: `evento:${hoje}:${e.titulo}`, titulo: `Hoje em ${cidade}: ${e.titulo}`, texto: [e.hora ? `Às ${e.hora}` : null, e.local ? `em ${e.local}` : null, e.preco, e.resumo].filter(Boolean).join(' · ').replace(/[.\s]+$/, '') + '. Confirme na fonte antes de ir.', link: e.fonte })
+      for (const e of eventos) await criar(phone, { tipo: 'evento', nivel: 'info', chave: `evento:${hoje}:${e.titulo}`, titulo: `Hoje ${ehEstado ? (e.cidade ? `em ${e.cidade}` : emLugar(cidade)) : emLugar(cidade)}: ${e.titulo}`, texto: [e.hora ? `Às ${e.hora}` : null, e.local ? `em ${e.local}` : null, e.preco, e.resumo].filter(Boolean).join(' · ').replace(/[.\s]+$/, '') + '. Confirme na fonte antes de ir.', link: e.fonte })
     } catch { /* sem eventos: segue */ }
 
     // 3. Paradas de hoje no roteiro que constam fechadas no horário (horário desta semana, já com feriado)
@@ -159,7 +160,7 @@ export async function avaliarAvisos(phone: string): Promise<void> {
           roteiro || 'Você não tem paradas no roteiro para hoje.',
           eventosHoje ? `Achei ${eventosHoje} ${eventosHoje === 1 ? 'evento' : 'eventos'} hoje na cidade (veja os avisos).` : null,
         ].filter(Boolean)
-        await criar(phone, { tipo: 'resumo', nivel: 'info', chave: `resumo:${hoje}`, titulo: `Bom dia! Seu dia em ${cidade}`, texto: partes.join(' '), link: '/app/hoje' })
+        await criar(phone, { tipo: 'resumo', nivel: 'info', chave: `resumo:${hoje}`, titulo: `Bom dia! Seu dia ${emLugar(cidade)}`, texto: partes.join(' '), link: '/app/hoje' })
       }
     } catch { /* sem resumo: segue */ }
   } catch (err) {

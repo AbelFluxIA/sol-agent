@@ -34,6 +34,36 @@ function cleanDestinationForGeocode(destination: string): string {
 const ESTADOS: Record<string, string> = { AC: 'Acre', AL: 'Alagoas', AP: 'Amapá', AM: 'Amazonas', BA: 'Bahia', CE: 'Ceará', DF: 'Distrito Federal', ES: 'Espírito Santo', GO: 'Goiás', MA: 'Maranhão', MT: 'Mato Grosso', MS: 'Mato Grosso do Sul', MG: 'Minas Gerais', PA: 'Pará', PB: 'Paraíba', PR: 'Paraná', PE: 'Pernambuco', PI: 'Piauí', RJ: 'Rio de Janeiro', RN: 'Rio Grande do Norte', RS: 'Rio Grande do Sul', RO: 'Rondônia', RR: 'Roraima', SC: 'Santa Catarina', SP: 'São Paulo', SE: 'Sergipe', TO: 'Tocantins' }
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
 
+// "PB" ou "pb" é sigla de estado brasileiro?
+export const siglaDeEstado = (s: string | null | undefined): string => { const u = String(s ?? '').trim().toUpperCase(); return /^[A-Z]{2}$/.test(u) && ESTADOS[u] ? u : '' }
+export const nomeDoEstado = (uf: string): string => ESTADOS[uf] ?? ''
+// O destino é o próprio estado ("Paraíba", "Bahia")? Devolve a sigla. Rio de Janeiro e São Paulo contam como cidade.
+export function estadoComoDestino(destino: string): string {
+  const nome = semAcento(destino.replace(/\s*[-,]\s*brasil\s*$/i, ''))
+  const uf = Object.keys(ESTADOS).find(u => semAcento(ESTADOS[u]) === nome) ?? ''
+  return uf === 'RJ' || uf === 'SP' ? '' : uf
+}
+// Estado brasileiro do destino: pela sigla depois do traço ("Bonito - MS"), pelo nome do estado
+// ("Paraíba") ou, sem nenhum dos dois, pelo que o mapa responde para a cidade. '' = fora do Brasil ou não sei.
+export async function ufDoDestino(destino: string): Promise<string> {
+  const sufixo = siglaDeEstado(destino.match(/\s[-,]\s*([^-,]+)\s*$/)?.[1])
+  if (sufixo) return sufixo
+  const estado = estadoComoDestino(destino)
+  if (estado) return estado
+  try {
+    const { data } = await axios.get('https://geocoding-api.open-meteo.com/v1/search', { params: { name: cleanDestinationForGeocode(destino), count: 1, language: 'pt', format: 'json' }, timeout: OPEN_METEO_TIMEOUT })
+    const r = data?.results?.[0]
+    if (r?.country_code !== 'BR') return ''
+    return Object.keys(ESTADOS).find(u => semAcento(ESTADOS[u]) === semAcento(String(r.admin1 ?? ''))) ?? ''
+  } catch { return '' }
+}
+// "em João Pessoa", "na Paraíba", "no Ceará": a preposição certa quando o destino é um estado
+const ARTIGO: Record<string, string> = { AC: 'no', AP: 'no', AM: 'no', BA: 'na', CE: 'no', DF: 'no', ES: 'no', MA: 'no', PA: 'no', PB: 'na', PR: 'no', PI: 'no', RJ: 'no', RN: 'no', RS: 'no', TO: 'no' }
+export function emLugar(nome: string): string {
+  const uf = Object.keys(ESTADOS).find(u => semAcento(ESTADOS[u]) === semAcento(nome)) ?? ''
+  return `${ARTIGO[uf] ?? 'em'} ${nome}`
+}
+
 // Há muitas cidades com o mesmo nome (Bonito existe em MS, PE, BA, PA e na Itália). O que vem
 // depois do " - " decide: sigla de estado brasileiro ou nome do país. Sem isso a primeira da
 // lista era usada, e o roteiro de Bonito - MS saía com o clima e o mapa de Bonito, na Itália (14/11).

@@ -95,7 +95,7 @@ NUNCA escreva apenas "viajante econômico" sem especificar o tipo de experiênci
     function: {
       name: 'trocar_parada',
       description:
-        'Troca UMA parada do roteiro do cliente por outra opção (só com a Guia Sol ativa). Use quando ele pedir para trocar ou substituir uma parada, por exemplo "troca o museu de amanhã por praia" ou "não quero mais o restaurante X". Se não der para saber QUAL parada, pergunte antes de chamar. Não serve para tirar uma parada sem repor nem para mudar horários.',
+        'Troca UMA parada do roteiro do cliente por outra opção (só com a Guia ativa). Use quando ele pedir para trocar ou substituir uma parada, por exemplo "troca o museu de amanhã por praia" ou "não quero mais o restaurante X". Se não der para saber QUAL parada, pergunte antes de chamar. Não serve para tirar uma parada sem repor nem para mudar horários.',
       parameters: {
         type: 'object',
         properties: {
