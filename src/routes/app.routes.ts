@@ -13,7 +13,8 @@ import { transcribeAudio } from '../services/media.service'
 import { trackOperation } from '../shutdown'
 import { cancelGuiaReminder } from '../services/guia-reminder.service'
 import { estadoDoAlbum, apagarFotoDoAlbum, MENSAGEM_BLOQUEIO } from '../services/album.service'
-import { listarViagens, criarViagem, definirPrincipal, removerViagem, excluirRoteiro, removerViagemVazia, viagemDaPessoa, ligarFotoAViagem } from '../services/viagens.service'
+import { listarViagens, criarViagem, definirPrincipal, removerViagem, excluirRoteiro, removerViagemVazia, viagemDaPessoa, ligarFotoAViagem, type DetalhesDaViagem } from '../services/viagens.service'
+import { conferirPadroes } from '../services/padroes.service'
 import { estimarGastos } from '../services/estimativa.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
@@ -746,7 +747,14 @@ router.post('/api/app/viagens', clientAuthMiddleware, async (req: Request, res: 
   try {
     const barreira = await barreiraDeConta(phone)
     if (barreira) { res.status(403).json({ error: barreira }); return }
-    const r = await criarViagem(phone, { destino: b.destino, chegada: b.chegada, saida: b.saida, jaAconteceu: b.jaAconteceu === true })
+    // "Detalhes da viagem" (V2): opcionais; app antigo não manda nenhum e nada muda para ele
+    let detalhes: DetalhesDaViagem | undefined
+    if (veV2(phone) && ['origem', 'horaChegada', 'horaPartida', 'quemVai'].some(c => typeof b[c] === 'string' && b[c].trim())) {
+      const c = conferirPadroes(b)
+      if (!c.ok) { res.status(400).json({ error: c.motivo }); return }
+      detalhes = c.padroes
+    }
+    const r = await criarViagem(phone, { destino: b.destino, chegada: b.chegada, saida: b.saida, jaAconteceu: b.jaAconteceu === true, detalhes })
     if ('erro' in r) { res.status(400).json({ error: r.erro }); return }
     res.json({ ok: true, id: r.id, nova: r.nova })
   } catch (err) {

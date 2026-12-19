@@ -18,9 +18,17 @@ export interface Viagem {
   roteiros: string[] // ids dos roteiros vinculados, o mais novo primeiro
   principal: string | null // roteiro principal (o único, ou o que a pessoa escolheu)
   escolherPrincipal: boolean // tem mais de um roteiro e a pessoa ainda não escolheu
+  /** "Detalhes da viagem" (V2): só vem quando a pessoa preencheu algum */
+  detalhes?: DetalhesDaViagem
 }
+/** Valem só para esta viagem; nascem dos padrões do perfil (tabela 0029) e ficam nas colunas da 0030 */
+export interface DetalhesDaViagem { origem: string | null; horaChegada: string | null; horaPartida: string | null; quemVai: string | null }
 
-interface Linha { id: number; phone: string; destino: string; chegada: Date; saida: Date; origem: string; ja_aconteceu: boolean; principal: string | null }
+interface Linha { id: number; phone: string; destino: string; chegada: Date; saida: Date; origem: string; ja_aconteceu: boolean; principal: string | null; origem_cidade?: string | null; hora_chegada?: string | null; hora_partida?: string | null; quem_vai?: string | null }
+const detalhesDe = (l: Linha): DetalhesDaViagem | undefined =>
+  l.origem_cidade || l.hora_chegada || l.hora_partida || l.quem_vai
+    ? { origem: l.origem_cidade ?? null, horaChegada: l.hora_chegada ?? null, horaPartida: l.hora_partida ?? null, quemVai: l.quem_vai ?? null }
+    : undefined
 
 const DATA = /^\d{4}-\d{2}-\d{2}$/
 const iso = (d: Date) => d.toISOString().slice(0, 10)
@@ -30,7 +38,7 @@ const cidade = (s: string | null | undefined) =>
   (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().split(/\s*[-,/]\s*/)[0].replace(/\s+/g, ' ').trim()
 
 const linhasDe = (phone: string) => prisma.$queryRaw<Linha[]>`
-  select id::int as id, phone, destino, chegada, saida, origem, ja_aconteceu, principal
+  select id::int as id, phone, destino, chegada, saida, origem, ja_aconteceu, principal, origem_cidade, hora_chegada, hora_partida, quem_vai
   from public.sol_viagens where phone = any(${phoneVariants(phone)}) order by chegada desc, id desc limit 300`
 
 // Todo roteiro pronto (com destino e data) ganha a sua viagem: entra numa viagem da mesma cidade
@@ -89,6 +97,7 @@ export async function listarViagens(phone: string): Promise<Viagem[]> {
       id: l.id, destino: l.destino, chegada: iso(l.chegada), saida: iso(l.saida),
       origem: l.origem === 'manual' ? 'manual' : 'roteiro', jaAconteceu: l.ja_aconteceu,
       roteiros, principal, escolherPrincipal: roteiros.length > 1 && !principal,
+      ...(detalhesDe(l) ? { detalhes: detalhesDe(l) } : {}),
     }
   })
 }
@@ -106,7 +115,7 @@ export async function viagemDaPessoa(phone: string, id: number): Promise<Linha |
 }
 
 // "Nova viagem" (RA-VIA-01) e "Essa viagem já aconteceu" (RA-VIA-06). Devolve a viagem (a que já existia, se for a mesma cidade nas mesmas datas).
-export async function criarViagem(phone: string, v: { destino: string; chegada: string; saida: string; jaAconteceu: boolean }): Promise<{ id: number; nova: boolean } | { erro: string }> {
+export async function criarViagem(phone: string, v: { destino: string; chegada: string; saida: string; jaAconteceu: boolean; detalhes?: DetalhesDaViagem }): Promise<{ id: number; nova: boolean } | { erro: string }> {
   const destino = v.destino.replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
   if (destino.length < 2) return { erro: 'Informe a cidade da viagem.' }
   if (!DATA.test(v.chegada) || !DATA.test(v.saida) || Number.isNaN(Date.parse(v.chegada)) || Number.isNaN(Date.parse(v.saida))) return { erro: 'Confira as datas da viagem.' }
@@ -123,10 +132,17 @@ export async function criarViagem(phone: string, v: { destino: string; chegada: 
   }
   const existentes = await linhasDe(phone)
   const igual = existentes.find(x => cidade(x.destino) === cidade(destino) && iso(x.chegada) <= v.saida && iso(x.saida) >= v.chegada)
-  if (igual) return { id: igual.id, nova: false }
+  const d = v.detalhes
+  if (igual) {
+    // A viagem já existia: os detalhes informados agora passam a valer para ela (campo vazio mantém o que havia)
+    if (d) await prisma.$executeRaw`update public.sol_viagens set origem_cidade = coalesce(${d.origem}, origem_cidade), hora_chegada = coalesce(${d.horaChegada}, hora_chegada),
+      hora_partida = coalesce(${d.horaPartida}, hora_partida), quem_vai = coalesce(${d.quemVai}, quem_vai) where id = ${igual.id}`
+    return { id: igual.id, nova: false }
+  }
   if (existentes.length >= 300) return { erro: 'Você chegou ao limite de viagens guardadas.' }
   const [l] = await prisma.$queryRaw<{ id: number }[]>`
-    insert into public.sol_viagens (phone, destino, chegada, saida, origem, ja_aconteceu) values (${phone}, ${destino}, ${v.chegada}::date, ${v.saida}::date, 'manual', ${v.jaAconteceu})
+    insert into public.sol_viagens (phone, destino, chegada, saida, origem, ja_aconteceu, origem_cidade, hora_chegada, hora_partida, quem_vai)
+    values (${phone}, ${destino}, ${v.chegada}::date, ${v.saida}::date, 'manual', ${v.jaAconteceu}, ${d?.origem ?? null}, ${d?.horaChegada ?? null}, ${d?.horaPartida ?? null}, ${d?.quemVai ?? null})
     returning id::int as id`
   log.info('viagem criada', { phone, step: 'viagens', data: { id: l.id, jaAconteceu: v.jaAconteceu } })
   return { id: l.id, nova: true }
