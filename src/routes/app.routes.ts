@@ -38,6 +38,7 @@ import {
 } from '../services/presenca.service'
 import { criarReporte } from '../services/reportes.service'
 import { DICA_MAX, apagarDica, dicasDoLugar, escreverDica, esteveNoLugar, ocultarDica, votarUtil } from '../services/dicas.service'
+import { ErroDeVoos, apagarVoo, buscarAeroportos, buscarPassagens, conferirVoo, linksDeCompra, origemPadrao, passagensParaViagem, salvarVoo, validarBusca, voosDaPessoa, voosLigado } from '../services/voos.service'
 import { confirmarPresenca, criarGrupo, encerrarGrupo, entrarNoGrupo, fecharGrupo, incluirSugestao, meusGrupos, removerDoGrupo, sairDoGrupo, sugerirParada, sugestaoParaDenuncia, tirarSugestao, verGrupo, votarSugestao } from '../services/grupos.service'
 import { definirDesbloqueio, equipeDesbloqueada, estaDesbloqueado, veV2 } from '../services/equipe.service'
 import { ehCriadorAprovado, pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, retirarProduto, vitrinePublica, contarClique, seloDoRoteiro } from '../services/criadores.service'
@@ -1552,6 +1553,94 @@ router.get('/api/app/publico/grupo/:codigo', limitar('grupo-abrir', 120, 60_000)
     if (!g) { res.status(404).json({ error: 'Este convite não existe mais.' }); return }
     res.set('X-Robots-Tag', 'noindex, nofollow').json(g)
   } catch (err) { log.error('erro ao abrir convite de grupo', err, { step: 'v2-gru' }); res.status(500).json({ error: 'Erro interno' }) }
+})
+
+// ─── V2 · VOO: voos da viagem (buscar passagem, meu voo, sugestão para viagem sem voo) ───
+// A Sol não vende passagem: mostra as opções e abre o site da companhia (RA-VOO-08).
+function erroDeVoos(res: Response, err: unknown, phone: string, onde: string) {
+  if (err instanceof ErroDeVoos) { res.status(err.status).json({ error: err.message, ...(err.status === 503 ? { ligado: false } : {}) }); return }
+  log.error(`erro em voos (${onde})`, err, { phone, step: 'v2-voo' }); res.status(500).json({ error: 'Não consegui fazer isso agora' })
+}
+// RA-VOO-12: conta de menor vê os próprios voos, mas não busca passagem nem recebe oferta
+async function podeBuscarVoos(phone: string, res: Response): Promise<boolean> {
+  if (!voosLigado()) { res.status(503).json({ error: 'A busca de voos ainda não está ligada.', ligado: false }); return false }
+  if (await barreiraDeConta(phone)) { res.status(403).json({ error: 'A busca de passagens é para contas de maiores de 18 anos, com o cadastro concluído.' }); return false }
+  return true
+}
+router.get('/api/app/v2/voos', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const [voos, barreira, origem] = await Promise.all([voosDaPessoa(phone), barreiraDeConta(phone), origemPadrao(phone).catch(() => null)])
+    res.json({ ligado: voosLigado(), podeBuscar: voosLigado() && !barreira, origemPadrao: barreira ? null : origem, voos })
+  } catch (err) { erroDeVoos(res, err, phone, 'listar') }
+})
+router.get('/api/app/v2/voos/aeroportos', clientAuthMiddleware, exigirV2, limitar('voos-aeroportos', 40, 60_000, true), async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    if (!voosLigado()) { res.status(503).json({ error: 'A busca de voos ainda não está ligada.', ligado: false }); return }
+    const q = String(req.query.q ?? '').slice(0, 40)
+    if (q.trim().length < 2) { res.status(400).json({ error: 'Escreva pelo menos 2 letras.' }); return }
+    if (!podeHoje('voos-aeroportos', phone, 150)) { res.status(429).json({ error: 'Muitas buscas por hoje. Tente amanhã.' }); return }
+    res.json({ aeroportos: await buscarAeroportos(q) })
+  } catch (err) { erroDeVoos(res, err, phone, 'aeroportos') }
+})
+router.post('/api/app/v2/voos/buscar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    if (!(await podeBuscarVoos(phone, res))) return
+    const pedido = validarBusca(req.body ?? {})
+    if (typeof pedido === 'string') { res.status(400).json({ error: pedido }); return }
+    if (excedeu('voos-buscar', phone, 6, 60_000)) { res.status(429).json({ error: 'Muitas buscas em seguida. Espere um minuto e tente de novo.' }); return }
+    if (!podeHoje('voos-buscar', phone, 40)) { res.status(429).json({ error: 'Muitas buscas de passagem por hoje. Tente amanhã.' }); return }
+    const { daGuarda: _, ...busca } = await buscarPassagens(pedido)
+    res.json(busca)
+  } catch (err) { erroDeVoos(res, err, phone, 'buscar') }
+})
+router.post('/api/app/v2/voos/link', clientAuthMiddleware, exigirV2, limitar('voos-link', 30, 600_000, true), async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    if (!(await podeBuscarVoos(phone, res))) return
+    const links = await linksDeCompra(req.body?.id)
+    if (links === null) { res.status(404).json({ error: 'Esta opção já saiu da lista. Busque de novo para ver o preço de agora.' }); return }
+    if (!links.length) { res.status(404).json({ error: 'Não achei o link de compra desta opção. Procure o voo no site da companhia.' }); return }
+    res.json({ links })
+  } catch (err) { erroDeVoos(res, err, phone, 'link') }
+})
+router.get('/api/app/v2/voos/para-viagem', clientAuthMiddleware, exigirV2, limitar('voos-viagem', 20, 60_000, true), async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    if (!(await podeBuscarVoos(phone, res))) return
+    if (!podeHoje('voos-viagem', phone, 60)) { res.status(429).json({ error: 'Muitas buscas de passagem por hoje. Tente amanhã.' }); return }
+    const r = await passagensParaViagem(phone, Number(req.query.viagem) || 0, req.query.origem)
+    if (!r) { res.status(404).json({ error: 'Viagem não encontrada.' }); return }
+    if (r.estado === 'ok') { const { daGuarda: _, ...resto } = r; res.json(resto); return }
+    res.json(r)
+  } catch (err) { erroDeVoos(res, err, phone, 'para-viagem') }
+})
+router.post('/api/app/v2/voos/conferir', clientAuthMiddleware, exigirV2, limitar('voos-conferir', 10, 600_000, true), async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    if (!voosLigado()) { res.json({ achou: false }); return }
+    if (!podeHoje('voos-conferir', phone, 30)) { res.status(429).json({ error: 'Muitas conferências por hoje. Tente amanhã.' }); return }
+    const r = await conferirVoo(req.body ?? {})
+    if ('erro' in r) { res.status(400).json({ error: r.erro }); return }
+    res.json(r)
+  } catch (err) { erroDeVoos(res, err, phone, 'conferir') }
+})
+router.post('/api/app/v2/voos/salvar', clientAuthMiddleware, exigirV2, limitar('voos-salvar', 20, 600_000, true), async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const r = await salvarVoo(phone, req.body ?? {})
+    if ('erro' in r) { res.status(r.status).json({ error: r.erro }); return }
+    res.json({ ok: true, id: r.id })
+  } catch (err) { erroDeVoos(res, err, phone, 'salvar') }
+})
+router.post('/api/app/v2/voos/apagar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const ok = await apagarVoo(phone, Number(req.body?.id) || 0)
+    res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'Voo não encontrado.' })
+  } catch (err) { erroDeVoos(res, err, phone, 'apagar') }
 })
 
 router.get('/api/app/publico/diario/:codigo', limitar('dia-abrir', 120, 60_000), async (req: Request, res: Response) => {

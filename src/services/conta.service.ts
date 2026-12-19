@@ -106,6 +106,7 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   await prisma.$executeRaw`delete from public.sol_dicas_ocultas where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`update public.sol_dicas set decidido_por = null where decidido_por = ${phone}`.catch(() => {})
   await prisma.$executeRaw`update public.sol_dicas d set uteis = (select count(*)::int from public.sol_dicas_votos v where v.dica_id = d.id) where d.uteis <> (select count(*)::int from public.sol_dicas_votos v where v.dica_id = d.id)`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_voos where phone = ${phone}`.catch(() => {})
   // Roteiro em grupo: os grupos da pessoa (com tudo dentro), e a participação, as sugestões e os votos dela nos grupos dos outros
   await prisma.$executeRaw`delete from public.sol_grupos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_grupo_membros where phone = ${phone}`.catch(() => {})
