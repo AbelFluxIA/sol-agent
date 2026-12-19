@@ -159,6 +159,12 @@ export async function diarioPublico(codigo: string) {
   if (vistos.size > 500) { const agora = Date.now(); for (const [k, v] of vistos) if (v.ate < agora) vistos.delete(k) }
   return valor
 }
+function dataDoDia(chegada: string | null | undefined, numero: number): string | null {
+  const iso = String(chegada ?? '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !Number.isFinite(numero)) return null
+  const d = new Date(Date.parse(`${iso}T12:00:00Z`) + (numero - 1) * 86_400_000)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10)
+}
 async function montarPublico(codigo: string) {
   const [l] = await prisma.$queryRaw<Linha[]>`select * from public.sol_diarios where codigo = ${codigo}`
   if (!l) return null
@@ -183,7 +189,8 @@ async function montarPublico(codigo: string) {
   const publico = enderecosPublicos('diario', codigo, dias.flatMap(d => d.paradas.flatMap(p => p.fotos.map(f => f.url))))
   return {
     destino: versao.destino || it.destination || '', apelido: versao.apelido ?? null,
-    dias: dias.map(d => ({ numero: d.numero, paradas: d.paradas.map(p => ({ hora: p.hora, nome: p.nome, nota: p.nota, fotos: p.fotos.map(f => ({ url: publico(f.url), legenda: f.legenda })) })) })),
+    // Data de cada dia (protótipo v2: "Domingo, 04/10"): só o dia do calendário, sem hora
+    dias: dias.map(d => ({ numero: d.numero, data: dataDoDia(it.arrivalDate, d.numero), paradas: d.paradas.map(p => ({ hora: p.hora, nome: p.nome, nota: p.nota, fotos: p.fotos.map(f => ({ url: publico(f.url), legenda: f.legenda })) })) })),
     convite: it.conversation?.referralCode ?? null,
   }
 }

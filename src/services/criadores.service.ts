@@ -115,12 +115,18 @@ export async function vitrinePublica(slug: string, semProdutos = false) {
   const [c] = await prisma.$queryRaw<LinhaCriador[]>`select * from public.sol_criadores where slug = ${slug} and estado = 'aprovado'`
   if (!c) return null
   const conv = await prisma.conversation.findUnique({ where: { phone: c.phone }, select: { referralCode: true } })
-  const roteiros = await prisma.$queryRaw<any[]>`select p.codigo, p.parceria_paga, i.destination, i.days from public.sol_roteiros_publicos p join "Itinerary" i on i.id = p.itinerary_id
+  const roteiros = await prisma.$queryRaw<any[]>`select p.codigo, p.parceria_paga, i.destination, i.days, i."createdAt" as criado from public.sol_roteiros_publicos p join "Itinerary" i on i.id = p.itinerary_id
     where p.phone = ${c.phone} and p.despublicado_em is null and p.vitrine = 'aprovado' order by p.publicado_em desc limit 60`
   const produtos = semProdutos ? [] : await prisma.$queryRaw<any[]>`select id, titulo, descricao, url, imagem, publicidade from public.sol_criador_produtos where phone = ${c.phone} and estado = 'aprovado' order by criado_em desc limit 40`
+  // Vídeos do criador já aprovados (VID): os marcados com restrição de idade nunca entram na página aberta (RA-VID-09).
+  // A tabela pode ainda não existir em um banco antigo: sem ela, a vitrine abre sem a parte de vídeos.
+  const videos = await prisma.$queryRaw<any[]>`select id, youtube_id, titulo, canal, lugar, parceria_paga from public.sol_videos
+    where phone = ${c.phone} and estado = 'aprovado' and not indisponivel and not restricao_idade order by ordem, decidido_em desc nulls last limit 12`.catch(() => [] as any[])
   return {
     slug: c.slug, nomePublico: c.nome_publico, bio: c.bio, redes: c.redes, especialidade: c.especialidade, convite: conv?.referralCode ?? null,
-    roteiros: roteiros.map(r => ({ codigo: r.codigo as string, destino: (r.destination as string | null) ?? '', parceriaPaga: !!r.parceria_paga })),
+    roteiros: roteiros.map(r => ({ codigo: r.codigo as string, destino: (r.destination as string | null) ?? '', parceriaPaga: !!r.parceria_paga,
+      dias: Number(r.days) || null, conferidoEm: r.criado instanceof Date ? r.criado.toISOString() : null })),
+    videos: videos.map(v => ({ id: Number(v.id), youtubeId: v.youtube_id as string, titulo: v.titulo as string, canal: v.canal as string, lugar: v.lugar as string, parceriaPaga: !!v.parceria_paga })),
     produtos: produtos.map(p => ({ id: Number(p.id), titulo: p.titulo as string, descricao: (p.descricao as string | null) ?? null, url: p.url as string, site: siteDe(p.url), imagem: (p.imagem as string | null) ?? null, publicidade: !!p.publicidade })),
   }
 }
