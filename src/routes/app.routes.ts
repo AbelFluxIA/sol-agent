@@ -1298,7 +1298,7 @@ router.post('/api/app/v2/roteiro/publicar', clientAuthMiddleware, exigirV2, asyn
     if (barreira) { res.status(403).json({ error: barreira }); return }
     // RA-RPU-09 (D-420): roteiro público é só de criador aprovado. Quem não é criador envia o roteiro pelo link de sempre.
     if (!equipeDesbloqueada(phone) && !(await ehCriadorAprovado(phone))) { res.status(403).json({ error: 'Publicar o roteiro numa página aberta é para criadores aprovados. Peça para ser criador na área do criador.', motivo: 'criador' }); return }
-    const r = typeof req.body?.itineraryId === 'string' ? await publicarRoteiro(phone, req.body.itineraryId) : null
+    const r = typeof req.body?.itineraryId === 'string' ? await publicarRoteiro(phone, req.body.itineraryId, req.body?.parceriaPaga === true) : null
     if (!r) { res.status(404).json({ error: 'Roteiro não encontrado ou ainda não está pronto.' }); return }
     res.json({ ok: true, ...r })
   } catch (err) {

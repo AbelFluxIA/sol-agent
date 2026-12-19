@@ -92,7 +92,8 @@ export async function hospedagemDe(itineraryId: string): Promise<string | null> 
   return r[0]?.h ?? null
 }
 
-export async function publicarRoteiro(phone: string, itineraryId: string): Promise<{ codigo: string; url: string } | null> {
+// `parceriaPaga`: quando o criador marca na hora de publicar, a página já nasce com o aviso de publicidade (RA-CRI-12)
+export async function publicarRoteiro(phone: string, itineraryId: string, parceriaPaga = false): Promise<{ codigo: string; url: string } | null> {
   const { conv, it } = await roteiroDoDono(phone, itineraryId)
   if (!it || !it.rawItinerary) return null
   if (paradasPublicas(it.rawItinerary, await hospedagemDe(it.id)).length === 0) return null
@@ -100,7 +101,7 @@ export async function publicarRoteiro(phone: string, itineraryId: string): Promi
   if (ja) return { codigo: ja.codigo, url: urlDoRoteiro(ja.codigo) }
   const codigo = crypto.randomBytes(9).toString('base64url')
   const apelido = apelidoPublico(conv.name) // o dono aparece só pelo primeiro nome (RA-RPU-08)
-  await prisma.$executeRaw`insert into public.sol_roteiros_publicos (codigo, itinerary_id, phone, apelido) values (${codigo}, ${it.id}, ${conv.phone}, ${apelido})`
+  await prisma.$executeRaw`insert into public.sol_roteiros_publicos (codigo, itinerary_id, phone, apelido, parceria_paga) values (${codigo}, ${it.id}, ${conv.phone}, ${apelido}, ${parceriaPaga === true})`
   return { codigo, url: urlDoRoteiro(codigo) }
 }
 
