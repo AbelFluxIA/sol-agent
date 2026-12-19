@@ -108,6 +108,12 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   await prisma.$executeRaw`update public.sol_dicas d set uteis = (select count(*)::int from public.sol_dicas_votos v where v.dica_id = d.id) where d.uteis <> (select count(*)::int from public.sol_dicas_votos v where v.dica_id = d.id)`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_voos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_links_privados where phone = ${phone}`.catch(() => {})
+  // Vídeos nos lugares (V2 · VID) e códigos promocionais (V2 · COD: o cupom gasto não volta para o código)
+  await prisma.$executeRaw`delete from public.sol_videos where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_videos_ocultos where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`update public.sol_videos set decidido_por = null where decidido_por = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_codigos_resgates where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`update public.sol_codigos set criado_por = null where criado_por = ${phone}`.catch(() => {})
   // Roteiro em grupo: os grupos da pessoa (com tudo dentro), e a participação, as sugestões e os votos dela nos grupos dos outros
   await prisma.$executeRaw`delete from public.sol_grupos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_grupo_membros where phone = ${phone}`.catch(() => {})

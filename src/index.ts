@@ -19,6 +19,8 @@ import { limparRegistrosVencidos } from './services/acessos.service'
 import { limparEventosDoSite } from './services/site-medicao.service'
 import { waitForActiveOperations, operacoesAtivas } from './shutdown'
 import adminRoutes from './routes/admin.routes'
+import videosRoutes from './routes/v2-videos.routes'
+import codigosRoutes from './routes/v2-codigos.routes'
 import { definirDestinoDosLogs } from './logger'
 import { guardarLog, iniciarLogsNoBanco, esvaziarLogs, contarPedido, atrasoDoProcesso } from './services/logs.service'
 
@@ -115,6 +117,8 @@ app.use('/', appRoutes)
 
 // Painel de administração (só os números em ADMIN_PHONES)
 app.use('/', adminRoutes)
+app.use('/', videosRoutes) // V2 · VID: vídeos do YouTube nos lugares
+app.use('/', codigosRoutes) // V2 · COD: código promocional de parceiro
 
 // Rotas principais (WhatsApp, pagamentos, etc.)
 app.use('/', routes)

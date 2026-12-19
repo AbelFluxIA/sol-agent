@@ -22,6 +22,7 @@ import { diariosEmAnalise, decidirDiario, retirarDiarioPelaEquipe } from '../ser
 import { filasDeCriadores, decidirCriador, retirarCriadorPelaEquipe } from '../services/criadores.service'
 import { retirarRoteiroPelaEquipe } from '../services/rpu.service'
 import { dicasEmAnalise, decidirDica, retirarDicaPelaEquipe } from '../services/dicas.service'
+import { retirarVideoPelaEquipe } from '../services/videos.service'
 
 const router = Router()
 const A = '/api/app/admin'
@@ -66,9 +67,9 @@ router.post(`${A}/reportes/resolver`, adminAppAuth, async (req: Request, res: Re
 // ─── V2 · tirar do ar um conteúdo público já aprovado (denúncia aceita, RA-V2-04) ───
 router.post(`${A}/v2/retirar`, adminAppAuth, async (req: Request, res: Response) => {
   try {
-    const tipo = (['roteiro', 'diario', 'criador', 'dica'] as const).find(t => t === req.body?.tipo)
+    const tipo = (['roteiro', 'diario', 'criador', 'dica', 'video'] as const).find(t => t === req.body?.tipo)
     const alvo = txt(String(req.body?.alvo ?? ''), 60), motivo = txt(req.body?.motivo, 300)
-    const ok = !!tipo && !!alvo && (tipo === 'roteiro' ? await retirarRoteiroPelaEquipe(alvo) : tipo === 'diario' ? await retirarDiarioPelaEquipe(alvo, quem(req), motivo) : tipo === 'dica' ? await retirarDicaPelaEquipe(Number(alvo) || 0, quem(req), motivo) : await retirarCriadorPelaEquipe(alvo, quem(req), motivo))
+    const ok = !!tipo && !!alvo && (tipo === 'roteiro' ? await retirarRoteiroPelaEquipe(alvo) : tipo === 'diario' ? await retirarDiarioPelaEquipe(alvo, quem(req), motivo) : tipo === 'dica' ? await retirarDicaPelaEquipe(Number(alvo) || 0, quem(req), motivo) : tipo === 'video' ? await retirarVideoPelaEquipe(Number(alvo) || 0, quem(req), motivo) : await retirarCriadorPelaEquipe(alvo, quem(req), motivo))
     if (!ok) { res.status(404).json({ error: 'Não achei este conteúdo no ar. Pode já ter sido retirado.' }); return }
     registrar(req, `tirou do ar ${tipo} (V2)`, undefined, { alvo: alvo.slice(0, 40) })
     res.json({ ok: true })
