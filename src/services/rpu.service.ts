@@ -87,7 +87,7 @@ async function roteiroDoDono(phone: string, itineraryId: string) {
   return { conv, it }
 }
 
-async function hospedagemDe(itineraryId: string): Promise<string | null> {
+export async function hospedagemDe(itineraryId: string): Promise<string | null> {
   const r = await prisma.$queryRaw<{ h: string | null }[]>`select configuracao->>'hospedagem' as h from "Itinerary" where id = ${itineraryId}`.catch(() => [])
   return r[0]?.h ?? null
 }

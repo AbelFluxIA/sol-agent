@@ -78,6 +78,12 @@ async function simular(url: string, metodo: string, corpo: any): Promise<{ statu
       return { status: 200, data: gemini(JSON.stringify({ destino: lugares[0]?.cidade ?? null, lugares })) }
     }
     if (/array JSON/i.test(prompt)) return { status: 200, data: gemini(JSON.stringify([{ nome: 'Cidade Vizinha', uf: 'PB', tipo: 'Praia', motivo: 'Sugestão de teste de carga.', destaques: ['Praça', 'Museu', 'Orla'] }, { nome: 'Vila Serrana', uf: 'PB', tipo: 'Serra', motivo: 'Outra sugestão de teste.', destaques: ['Mirante', 'Trilha', 'Feira'] }])) }
+    // Troca de uma parada (também usada pelo "Incluir" do roteiro em grupo): devolve um bloco no mesmo horário
+    if (prompt.includes('Troque UMA parada')) {
+      const [, periodo = 'Manhã', hora = '09:00'] = prompt.match(/Mesmo período e horário \(([^ )]+) ([0-9:]+)\)/) ?? []
+      const nome = prompt.match(/sugerido pelo grupo: ([^".\n]+)/)?.[1]?.trim() ?? 'Mirante de Teste'
+      return { status: 200, data: gemini(`☀️ *${periodo} (${hora}):* *${nome}*\n🚗 *~10 min* da parada anterior\n💬 Parada de teste trocada.\n📍 https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(nome)}`) }
+    }
     return { status: 200, data: gemini('Resposta simulada do teste de carga.') }
   }
   if (h === 'api.abacatepay.com') {

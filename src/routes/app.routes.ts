@@ -38,6 +38,7 @@ import {
 } from '../services/presenca.service'
 import { criarReporte } from '../services/reportes.service'
 import { DICA_MAX, apagarDica, dicasDoLugar, escreverDica, esteveNoLugar, ocultarDica, votarUtil } from '../services/dicas.service'
+import { confirmarPresenca, criarGrupo, encerrarGrupo, entrarNoGrupo, fecharGrupo, incluirSugestao, meusGrupos, removerDoGrupo, sairDoGrupo, sugerirParada, tirarSugestao, verGrupo, votarSugestao } from '../services/grupos.service'
 import { definirDesbloqueio, equipeDesbloqueada, estaDesbloqueado, veV2 } from '../services/equipe.service'
 import { ehCriadorAprovado, pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, retirarProduto, vitrinePublica, contarClique, seloDoRoteiro } from '../services/criadores.service'
 import { meuDiario, salvarDiario, pedirPublicacao, despublicarDiario, diarioPublico } from '../services/diario.service'
@@ -1480,6 +1481,67 @@ router.post('/api/app/v2/dicas/denunciar', clientAuthMiddleware, exigirV2, async
     const numero = await criarReporte(phone, 'app', { alvo: 'dica', motivo: 'Dica ofensiva, enganosa ou com contato', detalhe: req.body?.detalhe, referencia: { texto: d.texto, dica: String(id), onde: `dica em ${d.lugar}, ${d.cidade}`.slice(0, 60) } })
     res.json({ ok: true, numero })
   } catch (err) { log.error('erro ao denunciar dica', err, { phone, step: 'v2-dic' }); res.status(500).json({ error: 'Não consegui enviar agora' }) }
+})
+
+// ─── V2 · GRU: roteiro em grupo (convite por link, sugestões com voto, presença) ───
+const codigoDeGrupo = (v: unknown) => String(v ?? '').slice(0, 30)
+function grupo(nome: string, acao: (phone: string, b: any) => Promise<{ ok: true; nova?: string } | { ok: false; status: number; motivo: string }>, opcoes: { conta?: boolean } = {}) {
+  router.post(`/api/app/v2/grupo/${nome}`, clientAuthMiddleware, exigirV2, limitar(`grupo-${nome}`, 60, 600_000, true), async (req: Request, res: Response) => {
+    const phone = (req as any).clientPhone as string
+    try {
+      // RA-GRU-01 e RA-GRU-07: quem edita ou vota tem conta de maior de idade com os termos aceitos
+      if (opcoes.conta) { const barreira = await barreiraDeConta(phone); if (barreira) { res.status(403).json({ error: 'Grupos são para contas de maiores de 18 anos, com o cadastro concluído.' }); return } }
+      const r = await acao(phone, req.body ?? {})
+      if (!r.ok) { res.status(r.status).json({ error: r.motivo }); return }
+      res.json(r)
+    } catch (err) { log.error(`erro no grupo (${nome})`, err, { phone, step: 'v2-gru' }); res.status(500).json({ error: 'Não consegui fazer isso agora' }) }
+  })
+}
+router.post('/api/app/v2/grupo/criar', clientAuthMiddleware, exigirV2, limitar('grupo-criar', 20, 3600_000, true), async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const barreira = await barreiraDeConta(phone)
+    if (barreira) { res.status(403).json({ error: 'Grupos são para contas de maiores de 18 anos, com o cadastro concluído.' }); return }
+    const g = await criarGrupo(phone, String(req.body?.itineraryId ?? '').slice(0, 40))
+    if (!g) { res.status(404).json({ error: 'Roteiro não encontrado.' }); return }
+    res.json({ ok: true, ...g })
+  } catch (err) { log.error('erro ao criar grupo', err, { phone, step: 'v2-gru' }); res.status(500).json({ error: 'Não consegui criar o grupo agora' }) }
+})
+router.get('/api/app/v2/grupos', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try { res.json({ grupos: await meusGrupos((req as any).clientPhone as string) }) }
+  catch (err) { log.error('erro ao listar grupos', err, { step: 'v2-gru' }); res.status(500).json({ error: 'Não consegui carregar agora' }) }
+})
+router.get('/api/app/v2/grupo', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try {
+    const codigo = codigoDeGrupo(req.query.codigo), itineraryId = String(req.query.id ?? '').slice(0, 40)
+    const g = await verGrupo((req as any).clientPhone as string, codigo ? { codigo } : { itineraryId })
+    if (!g) { res.status(404).json({ error: 'Grupo não encontrado.' }); return }
+    res.json(g)
+  } catch (err) { log.error('erro ao abrir grupo', err, { step: 'v2-gru' }); res.status(500).json({ error: 'Não consegui carregar agora' }) }
+})
+grupo('entrar', (phone, b) => entrarNoGrupo(phone, codigoDeGrupo(b.codigo)), { conta: true })
+grupo('sair', (phone, b) => sairDoGrupo(phone, codigoDeGrupo(b.codigo)))
+grupo('remover', (phone, b) => removerDoGrupo(phone, codigoDeGrupo(b.codigo), Number(b.membro) || 0))
+grupo('sugerir', (phone, b) => sugerirParada(phone, codigoDeGrupo(b.codigo), b.nome), { conta: true })
+grupo('votar', (phone, b) => votarSugestao(phone, Number(b.id) || 0, b.voto), { conta: true })
+grupo('sugestao/apagar', (phone, b) => tirarSugestao(phone, Number(b.id) || 0))
+// RA-GRU-06: incluir usa a cota do dono. É a mesma troca de atividade do roteiro (recurso da Guia, com os mesmos limites)
+grupo('incluir', async (phone, b) => {
+  if (!(await getOrCreateConversation(phone)).hasCompanion) return { ok: false, status: 403, motivo: 'Incluir a parada no roteiro usa a troca de atividade, que é um recurso da Guia.' }
+  if (excedeu('troca-roteiro', phone, 3, 60_000)) return { ok: false, status: 429, motivo: 'Muitas trocas em seguida. Espere um minuto e tente de novo.' }
+  if (!podeHoje('troca-roteiro', `${phone}:grupo`, 12)) return { ok: false, status: 429, motivo: 'Muitas trocas por hoje. Tente amanhã.' }
+  return incluirSugestao(phone, Number(b.id) || 0, Number(b.dia) || 0, Number.isInteger(b.indice) ? b.indice : -1, String(b.parada ?? '').slice(0, 160))
+}, { conta: true })
+grupo('fechar', (phone, b) => fecharGrupo(phone, codigoDeGrupo(b.codigo), b.fechar !== false))
+grupo('presenca', (phone, b) => confirmarPresenca(phone, codigoDeGrupo(b.codigo), b.presenca))
+grupo('encerrar', (phone, b) => encerrarGrupo(phone, codigoDeGrupo(b.codigo)))
+// Quem recebe o convite vê o roteiro (sem a hospedagem) e quantas pessoas já estão, sem precisar de conta
+router.get('/api/app/publico/grupo/:codigo', limitar('grupo-abrir', 120, 60_000), async (req: Request, res: Response) => {
+  try {
+    const g = await verGrupo(null, { codigo: codigoDeGrupo(req.params.codigo) })
+    if (!g) { res.status(404).json({ error: 'Este convite não existe mais.' }); return }
+    res.set('X-Robots-Tag', 'noindex, nofollow').json(g)
+  } catch (err) { log.error('erro ao abrir convite de grupo', err, { step: 'v2-gru' }); res.status(500).json({ error: 'Erro interno' }) }
 })
 
 router.get('/api/app/publico/diario/:codigo', limitar('dia-abrir', 120, 60_000), async (req: Request, res: Response) => {
