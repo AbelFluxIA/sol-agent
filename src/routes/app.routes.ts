@@ -37,6 +37,7 @@ import {
   TIPOS_CONSENTIMENTO, type TipoConsentimento, iaAutorizada,
 } from '../services/presenca.service'
 import { criarReporte } from '../services/reportes.service'
+import { DICA_MAX, apagarDica, dicasDoLugar, escreverDica, esteveNoLugar, ocultarDica, votarUtil } from '../services/dicas.service'
 import { definirDesbloqueio, equipeDesbloqueada, estaDesbloqueado, veV2 } from '../services/equipe.service'
 import { ehCriadorAprovado, pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, retirarProduto, vitrinePublica, contarClique, seloDoRoteiro } from '../services/criadores.service'
 import { meuDiario, salvarDiario, pedirPublicacao, despublicarDiario, diarioPublico } from '../services/diario.service'
@@ -1435,6 +1436,52 @@ router.post('/api/app/v2/diario/despublicar', clientAuthMiddleware, exigirV2, as
     res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'Diário não está publicado.' })
   } catch (err) { log.error('erro ao despublicar o diário', err, { step: 'v2-dia' }); res.status(500).json({ error: 'Não consegui despublicar agora' }) }
 })
+// ─── V2 · DIC: dicas dos viajantes por lugar ───
+router.get('/api/app/v2/dicas', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const lugar = nomeDeLugar(req.query.lugar), cidade = nomeDeLugar(req.query.cidade, 80)
+    if (!lugar || !cidade) { res.status(400).json({ error: 'Lugar não informado.' }); return }
+    const [d, barreira, esteve] = await Promise.all([dicasDoLugar(phone, lugar, cidade), barreiraDeConta(phone), esteveNoLugar(phone, lugar)])
+    // RA-DIC-05: menor lê e vota, não escreve; RA-DIC-04: só escreve quem esteve no lugar
+    res.json({ ...d, limite: DICA_MAX, podeEscrever: !barreira && esteve, porque: barreira ? 'conta' : esteve ? null : 'nao-esteve' })
+  } catch (err) { log.error('erro ao listar dicas', err, { step: 'v2-dic' }); res.status(500).json({ error: 'Não consegui carregar as dicas agora' }) }
+})
+router.post('/api/app/v2/dicas', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const barreira = await barreiraDeConta(phone) // dica é de maior de idade com os termos aceitos (RA-DIC-01)
+    if (barreira) { res.status(403).json({ error: 'Dicas são escritas por contas de maiores de 18 anos, com o cadastro concluído.' }); return }
+    const r = await escreverDica(phone, req.body ?? {})
+    if (!r.ok) { res.status(400).json({ error: r.motivo }); return }
+    res.json({ ok: true, estado: 'analise' })
+  } catch (err) { log.error('erro ao gravar dica', err, { phone, step: 'v2-dic' }); res.status(500).json({ error: 'Não consegui enviar agora' }) }
+})
+router.post('/api/app/v2/dicas/apagar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try {
+    const ok = await apagarDica((req as any).clientPhone as string, Number(req.body?.id) || 0)
+    res.status(ok ? 200 : 404).json(ok ? { ok: true } : { error: 'Dica não encontrada.' })
+  } catch (err) { log.error('erro ao apagar dica', err, { step: 'v2-dic' }); res.status(500).json({ error: 'Não consegui apagar agora' }) }
+})
+router.post('/api/app/v2/dicas/util', clientAuthMiddleware, exigirV2, limitar('dica-util', 60, 600_000, true), async (req: Request, res: Response) => {
+  try {
+    const r = await votarUtil((req as any).clientPhone as string, Number(req.body?.id) || 0)
+    if (!r) { res.status(404).json({ error: 'Dica não encontrada.' }); return }
+    res.json({ ok: true, ...r })
+  } catch (err) { log.error('erro ao votar em dica', err, { step: 'v2-dic' }); res.status(500).json({ error: 'Não consegui registrar agora' }) }
+})
+router.post('/api/app/v2/dicas/denunciar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  if (excedeu('reportar', phone, 10, 3600_000)) { res.status(429).json({ error: 'Muitas denúncias em pouco tempo. Tente de novo mais tarde.' }); return }
+  try {
+    const id = Number(req.body?.id) || 0
+    const d = await ocultarDica(phone, id)
+    if (!d) { res.status(404).json({ error: 'Dica não encontrada.' }); return }
+    const numero = await criarReporte(phone, 'app', { alvo: 'dica', motivo: 'Dica ofensiva, enganosa ou com contato', detalhe: req.body?.detalhe, referencia: { texto: d.texto, dica: String(id), onde: `dica em ${d.lugar}, ${d.cidade}`.slice(0, 60) } })
+    res.json({ ok: true, numero })
+  } catch (err) { log.error('erro ao denunciar dica', err, { phone, step: 'v2-dic' }); res.status(500).json({ error: 'Não consegui enviar agora' }) }
+})
+
 router.get('/api/app/publico/diario/:codigo', limitar('dia-abrir', 120, 60_000), async (req: Request, res: Response) => {
   try {
     const d = await diarioPublico(String(req.params.codigo || '').slice(0, 30))

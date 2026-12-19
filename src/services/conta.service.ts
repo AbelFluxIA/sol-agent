@@ -100,6 +100,12 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   await prisma.$executeRaw`delete from public.sol_roteiros_excluidos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_guia_cortesia where phone = ${phone}`
   marcarDesbloqueado(phone, false)
+  // Dicas dos viajantes: as dicas da pessoa e os votos e denúncias que ela deu
+  await prisma.$executeRaw`delete from public.sol_dicas where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_dicas_votos where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_dicas_ocultas where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`update public.sol_dicas set decidido_por = null where decidido_por = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`update public.sol_dicas d set uteis = (select count(*)::int from public.sol_dicas_votos v where v.dica_id = d.id) where d.uteis <> (select count(*)::int from public.sol_dicas_votos v where v.dica_id = d.id)`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_criador_produtos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_criadores where phone = ${phone}`.catch(() => {})
   // Reportes: o aviso fica para a equipe, sem o telefone de quem avisou nem de quem resolveu

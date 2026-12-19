@@ -21,6 +21,7 @@ import { listarReportes, resolverReporte } from '../services/reportes.service'
 import { diariosEmAnalise, decidirDiario, retirarDiarioPelaEquipe } from '../services/diario.service'
 import { filasDeCriadores, decidirCriador, retirarCriadorPelaEquipe } from '../services/criadores.service'
 import { retirarRoteiroPelaEquipe } from '../services/rpu.service'
+import { dicasEmAnalise, decidirDica, retirarDicaPelaEquipe } from '../services/dicas.service'
 
 const router = Router()
 const A = '/api/app/admin'
@@ -65,13 +66,28 @@ router.post(`${A}/reportes/resolver`, adminAppAuth, async (req: Request, res: Re
 // ─── V2 · tirar do ar um conteúdo público já aprovado (denúncia aceita, RA-V2-04) ───
 router.post(`${A}/v2/retirar`, adminAppAuth, async (req: Request, res: Response) => {
   try {
-    const tipo = (['roteiro', 'diario', 'criador'] as const).find(t => t === req.body?.tipo)
+    const tipo = (['roteiro', 'diario', 'criador', 'dica'] as const).find(t => t === req.body?.tipo)
     const alvo = txt(String(req.body?.alvo ?? ''), 60), motivo = txt(req.body?.motivo, 300)
-    const ok = !!tipo && !!alvo && (tipo === 'roteiro' ? await retirarRoteiroPelaEquipe(alvo) : tipo === 'diario' ? await retirarDiarioPelaEquipe(alvo, quem(req), motivo) : await retirarCriadorPelaEquipe(alvo, quem(req), motivo))
+    const ok = !!tipo && !!alvo && (tipo === 'roteiro' ? await retirarRoteiroPelaEquipe(alvo) : tipo === 'diario' ? await retirarDiarioPelaEquipe(alvo, quem(req), motivo) : tipo === 'dica' ? await retirarDicaPelaEquipe(Number(alvo) || 0, quem(req), motivo) : await retirarCriadorPelaEquipe(alvo, quem(req), motivo))
     if (!ok) { res.status(404).json({ error: 'Não achei este conteúdo no ar. Pode já ter sido retirado.' }); return }
     registrar(req, `tirou do ar ${tipo} (V2)`, undefined, { alvo: alvo.slice(0, 40) })
     res.json({ ok: true })
   } catch (err) { erro(res, err, 'v2-retirar') }
+})
+
+// ─── V2 · dicas dos viajantes esperando aprovação (RA-DIC-01, RA-V2-05) ───
+router.get(`${A}/dicas`, adminAppAuth, async (req: Request, res: Response) => {
+  try { registrar(req, 'abriu a fila de dicas'); res.json({ fila: await dicasEmAnalise() }) } catch (err) { erro(res, err, 'dicas') }
+})
+router.post(`${A}/dicas/decidir`, adminAppAuth, async (req: Request, res: Response) => {
+  try {
+    const id = inteiro(req.body?.id, 0, 0, 2_000_000_000)
+    if (req.body?.aprovar === false && !txt(req.body?.motivo, 300)) { res.status(400).json({ error: 'Escreva o motivo da recusa: a pessoa vai ver.' }); return }
+    const ok = id > 0 && typeof req.body?.aprovar === 'boolean' && await decidirDica(id, req.body.aprovar, quem(req), txt(req.body?.motivo, 300))
+    if (!ok) { res.status(404).json({ error: 'Dica não encontrada ou já decidida' }); return }
+    registrar(req, `${req.body.aprovar ? 'aprovou' : 'recusou'} uma dica`, undefined, { id })
+    res.json({ ok: true })
+  } catch (err) { erro(res, err, 'dicas-decidir') }
 })
 
 // ─── V2 · criadores: pedidos, roteiros para a vitrine e links de produtos esperando aprovação ───
