@@ -21,6 +21,7 @@ import { waitForActiveOperations, operacoesAtivas } from './shutdown'
 import adminRoutes from './routes/admin.routes'
 import videosRoutes from './routes/v2-videos.routes'
 import codigosRoutes from './routes/v2-codigos.routes'
+import padroesRoutes from './routes/v2-padroes.routes'
 import { definirDestinoDosLogs } from './logger'
 import { guardarLog, iniciarLogsNoBanco, esvaziarLogs, contarPedido, atrasoDoProcesso } from './services/logs.service'
 
@@ -119,6 +120,7 @@ app.use('/', appRoutes)
 app.use('/', adminRoutes)
 app.use('/', videosRoutes) // V2 · VID: vídeos do YouTube nos lugares
 app.use('/', codigosRoutes) // V2 · COD: código promocional de parceiro
+app.use('/', padroesRoutes) // V2 · extra PRD: padrões da viagem
 
 // Rotas principais (WhatsApp, pagamentos, etc.)
 app.use('/', routes)

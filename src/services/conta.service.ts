@@ -113,6 +113,7 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   await prisma.$executeRaw`delete from public.sol_videos_ocultos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`update public.sol_videos set decidido_por = null where decidido_por = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_codigos_resgates where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_padroes_viagem where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`update public.sol_codigos set criado_por = null where criado_por = ${phone}`.catch(() => {})
   // Roteiro em grupo: os grupos da pessoa (com tudo dentro), e a participação, as sugestões e os votos dela nos grupos dos outros
   await prisma.$executeRaw`delete from public.sol_grupos where phone = ${phone}`.catch(() => {})
