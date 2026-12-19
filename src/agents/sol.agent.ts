@@ -40,6 +40,7 @@ import { conferirRoteiro, reforcarNegocios, cabeNoHorarioEscrito, garantirImperd
 import { avisosParaConversa } from '../services/avisos.service'
 import { formatoDeConversa } from '../services/formato'
 import { separarBotoes, guardarBotoes, esquecerBotoes } from '../services/botoes-prontos'
+import { ferramentaDeVoos, NOME_DA_FERRAMENTA_DE_VOOS, passagensNaConversa, podeBuscarVoosNaConversa, type ArgsDeVoos } from '../services/voos-conversa.service'
 import { acertarReferenciasDeTrajeto, ordenarEAcertarPeriodos, tirarEnchimento, ajustarHorarios, fecharTempos, garantirIdaParaEmbarque, cortarDepoisDaVolta, minutos as minutosDaHora, lerParadas as lerParadasDoTexto, nomeDoLugarNaLinha } from '../services/roteiro-texto'
 import { geocodeDestination } from '../services/weather.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
@@ -487,13 +488,18 @@ export async function processMessage(
     }
   }
 
+  // V2 · VOO-04: a busca de passagens só entra na conversa de quem pode usá-la; para os outros, nada muda
+  const comVoos = await podeBuscarVoosNaConversa(phone)
+  const voosContext = comVoos
+    ? '\n\n[PASSAGENS AÉREAS: quando o cliente pedir preço de passagem ou de voo entre duas cidades, use a ferramenta buscar_passagens. Com a cidade de saída, a de chegada e o dia da ida em mãos, chame a ferramenta NA HORA, como só ida: não pergunte pela volta nem peça confirmação. Só pergunte quando faltar a cidade de saída, a de chegada ou o dia exato da ida (mês sem dia não basta). Se o cliente pedir ida e volta, preencha também a volta. Destino indisponível para ROTEIRO não impede a busca de passagem: busque normalmente. Nunca invente preço, horário nem companhia. Se o cliente responder "Outro dia" ou "Ver a volta", pergunte a data e busque de novo com as mesmas cidades. A Sol não vende nem reserva passagem.]'
+    : ''
   const response = await openai.chat.completions.create({
     model: config.openai.model,
     messages: [
-      { role: 'system', content: (profileContext ? profileContext.trim() + '\n\n' : '') + buildSolSystemPrompt(channel === 'app' && estaNoAppDeLoja(phone)) + guiaContext },
+      { role: 'system', content: (profileContext ? profileContext.trim() + '\n\n' : '') + buildSolSystemPrompt(channel === 'app' && estaNoAppDeLoja(phone)) + guiaContext + voosContext },
       ...history,
     ],
-    tools: solTools,
+    tools: comVoos ? [...solTools, ferramentaDeVoos] : solTools,
     tool_choice: 'auto',
     max_completion_tokens: 1000,
     temperature: 0.9, // 1.2 gerava frases sem sentido ("pronunciando vinca no plural")
@@ -542,6 +548,10 @@ export async function processMessage(
       toolReply = await handleBuscarSugestaoConfiavel(phone, toolArgs as BuscarSugestaoArgs, channel, userMessage)
     } else if (toolName === 'reenviar_roteiro') {
       toolReply = await handleReenviarRoteiro(phone, channel)
+    } else if (toolName === NOME_DA_FERRAMENTA_DE_VOOS && comVoos) {
+      const r = await passagensNaConversa(phone, toolArgs as ArgsDeVoos, channel)
+      toolReply = await responder(phone, channel, r.texto, 600)
+      if (channel === 'app' && r.botoes.length) guardarBotoes(phone, r.botoes)
     }
     // Depois de mexer no roteiro, o botão abre a tela alterada (RA-SOL-11a)
     if (toolName === 'trocar_parada' && toolReply && /^Pronto, troquei/.test(toolReply)) {

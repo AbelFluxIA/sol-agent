@@ -6,6 +6,7 @@
 import prisma, { phoneVariants, getOrCreateConversation } from './database.service'
 import { viagemDaPessoa } from './viagens.service'
 import { log } from '../logger'
+import { lerPadroes } from './padroes.service'
 
 const BASE = 'https://ignav.com'
 const chave = () => (process.env.IGNAV_API_KEY || '').trim()
@@ -267,6 +268,10 @@ export async function apagarVoo(phone: string, id: number): Promise<boolean> {
 /** Cidade de onde a pessoa costuma sair (a que ela informou ao montar roteiro), já como aeroporto */
 export async function origemPadrao(phone: string): Promise<{ codigo: string; cidade: string } | null> {
   if (!voosLigado()) return null
+  // 1º a cidade de origem dos "Padrões da viagem" (a pessoa escolheu); depois a que ela disse ao montar roteiro
+  const padrao = await lerPadroes(phone).then(p => p.origem).catch(() => null)
+  const doPadrao = padrao ? await aeroportoDaCidade(padrao).catch(() => null) : null
+  if (doPadrao) return doPadrao
   const conv = await getOrCreateConversation(phone)
   return conv.originCity ? aeroportoDaCidade(conv.originCity).catch(() => null) : null
 }
