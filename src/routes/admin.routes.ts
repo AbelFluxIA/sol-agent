@@ -18,8 +18,9 @@ import { criarComunicado, listarComunicados, encerrarComunicado } from '../servi
 import { arquivosAgora } from '../middleware/limites'
 import { resumoDoSite } from '../services/site-medicao.service'
 import { listarReportes, resolverReporte } from '../services/reportes.service'
-import { diariosEmAnalise, decidirDiario } from '../services/diario.service'
-import { filasDeCriadores, decidirCriador } from '../services/criadores.service'
+import { diariosEmAnalise, decidirDiario, retirarDiarioPelaEquipe } from '../services/diario.service'
+import { filasDeCriadores, decidirCriador, retirarCriadorPelaEquipe } from '../services/criadores.service'
+import { retirarRoteiroPelaEquipe } from '../services/rpu.service'
 
 const router = Router()
 const A = '/api/app/admin'
@@ -59,6 +60,18 @@ router.post(`${A}/reportes/resolver`, adminAppAuth, async (req: Request, res: Re
     registrar(req, 'resolveu um reporte de conteúdo', undefined, { id })
     res.json({ ok: true })
   } catch (err) { erro(res, err, 'reportes-resolver') }
+})
+
+// ─── V2 · tirar do ar um conteúdo público já aprovado (denúncia aceita, RA-V2-04) ───
+router.post(`${A}/v2/retirar`, adminAppAuth, async (req: Request, res: Response) => {
+  try {
+    const tipo = (['roteiro', 'diario', 'criador'] as const).find(t => t === req.body?.tipo)
+    const alvo = txt(String(req.body?.alvo ?? ''), 60), motivo = txt(req.body?.motivo, 300)
+    const ok = !!tipo && !!alvo && (tipo === 'roteiro' ? await retirarRoteiroPelaEquipe(alvo) : tipo === 'diario' ? await retirarDiarioPelaEquipe(alvo, quem(req), motivo) : await retirarCriadorPelaEquipe(alvo, quem(req), motivo))
+    if (!ok) { res.status(404).json({ error: 'Não achei este conteúdo no ar. Pode já ter sido retirado.' }); return }
+    registrar(req, `tirou do ar ${tipo} (V2)`, undefined, { alvo: alvo.slice(0, 40) })
+    res.json({ ok: true })
+  } catch (err) { erro(res, err, 'v2-retirar') }
 })
 
 // ─── V2 · criadores: pedidos, roteiros para a vitrine e links de produtos esperando aprovação ───

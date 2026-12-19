@@ -104,6 +104,13 @@ export async function publicarRoteiro(phone: string, itineraryId: string): Promi
   return { codigo, url: urlDoRoteiro(codigo) }
 }
 
+// A equipe tira do ar um roteiro público (denúncia aceita, RA-V2-04): o link para de abrir na hora
+export async function retirarRoteiroPelaEquipe(codigo: string): Promise<boolean> {
+  const n = await prisma.$executeRaw`update public.sol_roteiros_publicos set despublicado_em = now(), vitrine = null where codigo = ${codigo} and despublicado_em is null`
+  vistos.delete(codigo)
+  return n > 0
+}
+
 export async function despublicarRoteiro(phone: string, codigo: string): Promise<boolean> {
   const n = await prisma.$executeRaw`update public.sol_roteiros_publicos set despublicado_em = now() where codigo = ${codigo} and phone = any(${phoneVariants(phone)}) and despublicado_em is null`
   vistos.delete(codigo)

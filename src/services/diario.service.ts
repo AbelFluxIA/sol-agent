@@ -221,3 +221,11 @@ export async function decidirDiario(id: number, aprovar: boolean, por: string, m
   if (n > 0) { const [l] = await prisma.$queryRaw<{ codigo: string | null }[]>`select codigo from public.sol_diarios where id = ${id}`; if (l?.codigo) vistos.delete(l.codigo) }
   return n > 0
 }
+
+// A equipe tira do ar um diário já publicado (denúncia aceita, RA-V2-04): sai na hora e o dono vê o motivo
+export async function retirarDiarioPelaEquipe(codigo: string, por: string, motivo: string): Promise<boolean> {
+  const n = await prisma.$executeRaw`update public.sol_diarios set estado = 'recusado', publicado = null, em_analise = null, decidido_em = now(), decidido_por = ${por}, motivo = ${limpo(motivo, 300) || 'Retirado pela equipe Sol.'}
+    where codigo = ${codigo} and estado in ('publico', 'analise')`
+  vistos.delete(codigo); esquecerFotos('diario', codigo)
+  return n > 0
+}

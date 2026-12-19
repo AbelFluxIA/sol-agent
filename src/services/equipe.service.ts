@@ -12,8 +12,10 @@ export const ehDaEquipe = (phone: string) => {
   const meus = new Set(phoneVariants(phone))
   return config.adminPhones.some(a => phoneVariants(a).some(v => meus.has(v)))
 }
-// Recursos da V2: só equipe, e só com o modo desbloqueado ligado
-export const veV2 = (phone: string) => ehDaEquipe(phone) && estaDesbloqueado(phone)
+// Equipe com o modo desbloqueado ligado
+export const equipeDesbloqueada = (phone: string) => ehDaEquipe(phone) && estaDesbloqueado(phone)
+// Recursos da V2: todo mundo quando V2_PARA_TODOS está ligado; senão, só a equipe desbloqueada
+export const veV2 = (phone: string) => config.v2ParaTodos || equipeDesbloqueada(phone)
 
 export async function carregarEquipe(): Promise<void> {
   const linhas = await prisma.$queryRaw<{ phone: string }[]>`select phone from public.sol_equipe where desbloqueado`

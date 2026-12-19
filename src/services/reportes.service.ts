@@ -14,11 +14,14 @@ export const MOTIVOS = [
   'Foto ofensiva ou imprópria',
   'Foto minha ou de alguém, sem permissão',
   'Outro motivo',
+  // páginas públicas da V2 (roteiro público e vitrine do criador, RA-V2-04)
+  'Conteúdo enganoso, ofensivo ou impróprio',
+  'Link de produto suspeito ou golpe',
 ] as const
-const ALVOS = new Set(['resposta', 'foto', 'foto_compartilhada'])
+const ALVOS = new Set(['resposta', 'foto', 'foto_compartilhada', 'pagina_publica'])
 export const numeroDoReporte = (id: number | bigint) => `R-${String(id).padStart(4, '0')}`
 
-export interface PedidoDeReporte { alvo?: unknown; motivo?: unknown; detalhe?: unknown; referencia?: { texto?: unknown; foto?: unknown; viagem?: unknown; diario?: unknown; onde?: unknown } }
+export interface PedidoDeReporte { alvo?: unknown; motivo?: unknown; detalhe?: unknown; referencia?: { texto?: unknown; foto?: unknown; viagem?: unknown; diario?: unknown; roteiro?: unknown; criador?: unknown; onde?: unknown } }
 
 // Devolve o número do reporte, ou null quando o pedido é inválido
 export async function criarReporte(phone: string | null, origem: 'app' | 'publico', p: PedidoDeReporte): Promise<string | null> {
@@ -31,6 +34,8 @@ export async function criarReporte(phone: string | null, origem: 'app' | 'public
     foto: fotoDaSol(foto) ? foto : undefined,
     viagem: limpo(p.referencia?.viagem, 60) || undefined,
     diario: limpo(p.referencia?.diario, 60) || undefined,
+    roteiro: limpo(p.referencia?.roteiro, 30) || undefined,
+    criador: limpo(p.referencia?.criador, 40) || undefined,
     onde: limpo(p.referencia?.onde, 60) || undefined,
   }
   const [linha] = await prisma.$queryRaw<{ id: bigint }[]>`insert into public.sol_reportes (phone, origem, alvo, motivo, detalhe, referencia)

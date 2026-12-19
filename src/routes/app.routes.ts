@@ -37,8 +37,8 @@ import {
   TIPOS_CONSENTIMENTO, type TipoConsentimento, iaAutorizada,
 } from '../services/presenca.service'
 import { criarReporte } from '../services/reportes.service'
-import { definirDesbloqueio, estaDesbloqueado, veV2 } from '../services/equipe.service'
-import { pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, retirarProduto, vitrinePublica, contarClique, seloDoRoteiro } from '../services/criadores.service'
+import { definirDesbloqueio, equipeDesbloqueada, estaDesbloqueado, veV2 } from '../services/equipe.service'
+import { ehCriadorAprovado, pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, retirarProduto, vitrinePublica, contarClique, seloDoRoteiro } from '../services/criadores.service'
 import { meuDiario, salvarDiario, pedirPublicacao, despublicarDiario, diarioPublico } from '../services/diario.service'
 import { contarAbertura, contarUso, despublicarRoteiro, meusRoteirosPublicados, paradasDoModelo, publicarRoteiro, roteiroPublico } from '../services/rpu.service'
 import { log } from '../logger'
@@ -295,6 +295,8 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       regras: config.regras,
       recursos: { fotosLocais: fotosLigadas() },
       admin: ehAdmin(phone),
+      // Recursos da V2 liberados para esta conta (todo mundo, quando V2_PARA_TODOS está ligado)
+      v2: veV2(phone),
       // Só para a equipe: recursos desbloqueados (sem limite e sem pagamento) e recursos da V2 visíveis
       equipe: ehAdmin(phone) ? { desbloqueado: estaDesbloqueado(phone), v2: veV2(phone) } : undefined,
       // Roteiros gerados nesta semana (RA-ROT-01) e cadastro/aceites do app
@@ -1276,10 +1278,10 @@ router.post('/api/app/equipe/desbloqueio', clientAuthMiddleware, async (req: Req
   }
 })
 
-// ─── V2 · RPU: roteiro público compartilhável (só a equipe publica, por enquanto) ───
+// ─── V2 · RPU: roteiro público compartilhável (só criador aprovado publica, RA-RPU-09) ───
 function exigirV2(req: Request, res: Response, next: NextFunction) {
   if (veV2((req as any).clientPhone as string)) { next(); return }
-  res.status(403).json({ error: 'Recurso em testes, disponível só para a equipe.' })
+  res.status(403).json({ error: 'Este recurso ainda não está disponível para a sua conta.' })
 }
 router.post('/api/app/v2/roteiro/publicar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
@@ -1287,6 +1289,8 @@ router.post('/api/app/v2/roteiro/publicar', clientAuthMiddleware, exigirV2, asyn
     // RA-RPU-01: só maior de idade com os termos aceitos publica
     const barreira = await barreiraDeConta(phone)
     if (barreira) { res.status(403).json({ error: barreira }); return }
+    // RA-RPU-09 (D-420): roteiro público é só de criador aprovado. Quem não é criador envia o roteiro pelo link de sempre.
+    if (!equipeDesbloqueada(phone) && !(await ehCriadorAprovado(phone))) { res.status(403).json({ error: 'Publicar o roteiro numa página aberta é para criadores aprovados. Peça para ser criador na área do criador.', motivo: 'criador' }); return }
     const r = typeof req.body?.itineraryId === 'string' ? await publicarRoteiro(phone, req.body.itineraryId) : null
     if (!r) { res.status(404).json({ error: 'Roteiro não encontrado ou ainda não está pronto.' }); return }
     res.json({ ok: true, ...r })
@@ -1314,7 +1318,7 @@ router.get('/api/app/v2/roteiros-publicados', clientAuthMiddleware, exigirV2, as
     res.status(500).json({ error: 'Erro interno' })
   }
 })
-// ─── V2 · CRI: criadores e influencers (só a equipe, por enquanto) ───────────
+// ─── V2 · CRI: criadores e influencers ───────────
 router.get('/api/app/v2/criador', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
   try { res.json(await painelDoCriador((req as any).clientPhone as string)) } catch (err) { log.error('erro no painel do criador', err, { step: 'v2-cri' }); res.status(500).json({ error: 'Erro interno' }) }
 })
@@ -1363,7 +1367,7 @@ router.post('/api/app/publico/produto/:id/clique', limitar('cri-clique', 60, 360
   res.json({ ok: true })
 })
 
-// ─── V2 · IMP: importar de vídeo ou link (só a equipe, por enquanto) ─────────
+// ─── V2 · IMP: importar de vídeo ou link ─────────
 const FALHA_AO_IMPORTAR: Record<string, { status: number; error: string }> = {
   link: { status: 400, error: 'Não reconheci esse link. Confira e cole de novo.' },
   origem: { status: 422, error: 'Ainda não lemos esse tipo de link.' },
@@ -1400,7 +1404,7 @@ router.post('/api/app/v2/importar/conferir', clientAuthMiddleware, exigirV2, lim
   } catch (err) { log.error('erro ao conferir lugar importado', err, { step: 'v2-imp' }); res.status(500).json({ error: 'Não consegui conferir agora' }) }
 })
 
-// ─── V2 · DIA: diário da viagem (só a equipe monta e publica, por enquanto) ───
+// ─── V2 · DIA: diário da viagem ───
 router.get('/api/app/v2/diario', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
   try {
     const d = await meuDiario((req as any).clientPhone as string, String(req.query.id || ''))
@@ -1517,8 +1521,14 @@ router.post('/api/app/publico/reportar', limitar('reportar-publico', 5, 3600_000
     // vale para uma viagem compartilhada ou para um diário público que esteja no ar
     const viagem = typeof b.referencia?.viagem === 'string' ? await viagemPublica(b.referencia.viagem) : null
     const diario = !viagem && typeof b.referencia?.diario === 'string' ? await diarioPublico(b.referencia.diario) : null
-    if (!(viagem && viagem !== 'encerrado') && !(diario && typeof diario === 'object')) { res.status(404).json({ error: 'Este link não está mais ativo.' }); return }
-    const numero = await criarReporte(null, 'publico', { ...b, alvo: 'foto_compartilhada' })
+    // ...ou para uma página pública da V2 que esteja no ar: roteiro público ou vitrine de criador (RA-V2-04)
+    const achou = viagem || diario
+    const roteiro = !achou && typeof b.referencia?.roteiro === 'string' ? await roteiroPublico(b.referencia.roteiro.slice(0, 30)) : null
+    const criador = !achou && !roteiro && typeof b.referencia?.criador === 'string' ? await vitrinePublica(b.referencia.criador.slice(0, 40), true) : null
+    // a denúncia do diário inteiro (não de uma foto) também é de página
+    const pagina = (roteiro && roteiro !== 'despublicado') || !!criador || (!!diario && typeof diario === 'object' && b.alvo === 'pagina_publica')
+    if (!(viagem && viagem !== 'encerrado') && !(diario && typeof diario === 'object') && !pagina) { res.status(404).json({ error: 'Este link não está mais ativo.' }); return }
+    const numero = await criarReporte(null, 'publico', { ...b, alvo: pagina ? 'pagina_publica' : 'foto_compartilhada' })
     if (!numero) { res.status(400).json({ error: 'Escolha o que há de errado.' }); return }
     res.json({ ok: true, numero })
   } catch (err) {

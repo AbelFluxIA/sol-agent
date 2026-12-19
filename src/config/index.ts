@@ -14,6 +14,10 @@ export const config = {
   // DESLIGAR (remover DEMO_FREE_MODE do .env ou setar =false) assim que a demo terminar.
   demoFreeMode: process.env.DEMO_FREE_MODE === 'true',
 
+  // V2 para todo mundo (decisão do Abel em 19/12/2026): diário, criadores, importar de vídeo ou link e câmera direta
+  // deixam de ser só da equipe. Desligado (ou ausente), a V2 volta a aparecer só para a equipe com os recursos desbloqueados.
+  v2ParaTodos: process.env.V2_PARA_TODOS === 'true',
+
   openai: {
     apiKey: required('OPENAI_API_KEY'),
     model: process.env.OPENAI_MODEL || 'gpt-5.4-mini',

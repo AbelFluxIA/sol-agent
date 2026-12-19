@@ -35,6 +35,9 @@ async function criadorDe(phone: string): Promise<LinhaCriador | null> {
   return r[0] ?? null
 }
 
+// Roteiro público é só de criador aprovado (RA-RPU-09, D-420)
+export const ehCriadorAprovado = async (phone: string): Promise<boolean> => (await criadorDe(phone))?.estado === 'aprovado'
+
 // CRI-01: pedir para ser criador (ou pedir de novo depois de uma recusa)
 export async function pedirCriador(phone: string, d: { nomePublico?: unknown; bio?: unknown; especialidade?: unknown; redes?: unknown; aceitouTermos?: unknown }): Promise<{ ok: true } | { ok: false; motivo: string }> {
   const nome = limpo(d.nomePublico, 40)
@@ -149,4 +152,14 @@ export async function decidirCriador(tipo: 'criador' | 'roteiro' | 'produto', al
   if (tipo === 'criador') return (await prisma.$executeRaw`update public.sol_criadores set estado = ${aprovar ? 'aprovado' : 'recusado'}, motivo = ${m}, decidido_em = now(), decidido_por = ${por} where phone = ${alvo} and estado = 'analise'`) > 0
   if (tipo === 'roteiro') return (await prisma.$executeRaw`update public.sol_roteiros_publicos set vitrine = ${aprovar ? 'aprovado' : 'recusado'} where codigo = ${alvo} and vitrine = 'analise'`) > 0
   return (await prisma.$executeRaw`update public.sol_criador_produtos set estado = ${aprovar ? 'aprovado' : 'recusado'}, motivo = ${m}, decidido_em = now(), decidido_por = ${por} where id = ${Number(alvo) || 0} and estado = 'analise'`) > 0
+}
+
+// A equipe tira do ar a vitrine de um criador aprovado (denúncia aceita, RA-V2-04): a página some na hora,
+// os roteiros públicos dele saem do ar e ele deixa de poder publicar até um novo pedido ser aprovado
+export async function retirarCriadorPelaEquipe(slug: string, por: string, motivo: string): Promise<boolean> {
+  const linhas = await prisma.$queryRaw<{ phone: string }[]>`update public.sol_criadores set estado = 'recusado', motivo = ${motivo.slice(0, 300) || 'Página retirada pela equipe Sol.'}, decidido_em = now(), decidido_por = ${por}
+    where slug = ${slug} and estado = 'aprovado' returning phone`
+  if (!linhas.length) return false
+  await prisma.$executeRaw`update public.sol_roteiros_publicos set despublicado_em = now(), vitrine = null where phone = ${linhas[0].phone} and despublicado_em is null`
+  return true
 }
