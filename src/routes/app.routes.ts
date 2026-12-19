@@ -44,6 +44,7 @@ import { definirDesbloqueio, equipeDesbloqueada, estaDesbloqueado, veV2 } from '
 import { ehCriadorAprovado, pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, retirarProduto, vitrinePublica, contarClique, seloDoRoteiro } from '../services/criadores.service'
 import { meuDiario, salvarDiario, pedirPublicacao, despublicarDiario, diarioPublico } from '../services/diario.service'
 import { contarAbertura, contarUso, despublicarRoteiro, meusRoteirosPublicados, paradasDoModelo, publicarRoteiro, roteiroPublico } from '../services/rpu.service'
+import { contarAberturaPrivada, contarCadastroPrivado, desativarLinkPrivado, gerarLinkPrivado, meusLinksPrivados, previaDoEnvio, roteiroPorLinkPrivado } from '../services/link-privado.service'
 import { log } from '../logger'
 import { contar, excedeu, limitar, limiteGeral, limiteDeArquivos, marcar, podeHoje, segredoConfere } from '../middleware/limites'
 import { pedirExclusao, cancelarExclusao, exclusaoPedidaEm, ESPERA_DIAS, PRAZO_DIAS } from '../services/exclusao.service'
@@ -1049,11 +1050,14 @@ router.post('/api/app/cadastro', clientAuthMiddleware, async (req: Request, res:
         }
       }
     }
+    const jaConcluido = concluir === true ? !!(await lerCadastro(phone)).concluidoEm : true
     await salvarCadastro(phone, { nascimento, concluir: concluir === true, gostos: gostosLimpos, viagem: viagemLimpa, lugaresDesejados: textos(lugaresDesejados, 15, 60) })
     // Cadastro concluído com um convite guardado pelo app: liga a quem convidou (RA-IND-02)
     if (concluir === true && typeof convite === 'string' && convite) {
       await vincularConvite(phone, convite).catch(err => log.error('erro ao vincular convite', err, { phone, step: 'indicacao' }))
     }
+    // Cadastro de quem chegou por um link privado de roteiro: o dono vê o número em "Meus roteiros" (RPU-05.9)
+    if (concluir === true && !jaConcluido && typeof req.body?.viaLink === 'string' && !excedeu('rpu-p-cadastro', phone, 1, 30 * 86_400_000)) void contarCadastroPrivado(req.body.viaLink.slice(0, 30), phone)
     res.json({ ok: true, cadastro: await lerCadastro(phone) })
   } catch (err) {
     log.error('erro ao salvar cadastro', err, { phone, step: 'app-cadastro' })
@@ -1320,6 +1324,39 @@ router.get('/api/app/v2/roteiros-publicados', clientAuthMiddleware, exigirV2, as
     log.error('erro ao listar roteiros publicados', err, { step: 'v2-rpu' })
     res.status(500).json({ error: 'Erro interno' })
   }
+})
+// ─── V2 · RPU-05 (D-488): enviar o roteiro por link privado (conta comum) ───────────
+router.get('/api/app/v2/roteiro/link-privado', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const id = typeof req.query.id === 'string' ? req.query.id.slice(0, 60) : ''
+    const p = id ? await previaDoEnvio(phone, id) : null
+    if (!p) { res.status(404).json({ error: 'Roteiro não encontrado ou ainda não está pronto.' }); return }
+    res.json(p)
+  } catch (err) { log.error('erro ao ler link privado', err, { phone, step: 'v2-rpu' }); res.status(500).json({ error: 'Erro interno' }) }
+})
+router.get('/api/app/v2/roteiros-links', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  try { res.json({ links: await meusLinksPrivados((req as any).clientPhone as string) }) }
+  catch (err) { log.error('erro ao listar links privados', err, { step: 'v2-rpu' }); res.status(500).json({ error: 'Erro interno' }) }
+})
+router.post('/api/app/v2/roteiro/link-privado', clientAuthMiddleware, exigirV2, limitar('rpu-link', 20, 3600_000), async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    // RPU-05.11: menor de idade não envia sem o responsável; termos aceitos como nas outras áreas
+    const barreira = await barreiraDeConta(phone)
+    if (barreira) { res.status(403).json({ error: barreira }); return }
+    const link = typeof req.body?.itineraryId === 'string' ? await gerarLinkPrivado(phone, req.body.itineraryId.slice(0, 60)) : null
+    if (!link) { res.status(404).json({ error: 'Roteiro não encontrado ou ainda não está pronto.' }); return }
+    res.json({ ok: true, link })
+  } catch (err) { log.error('erro ao gerar link privado', err, { phone, step: 'v2-rpu' }); res.status(500).json({ error: 'Não consegui gerar o link agora' }) }
+})
+router.post('/api/app/v2/roteiro/link-privado/desativar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try {
+    const ok = typeof req.body?.codigo === 'string' && await desativarLinkPrivado(phone, req.body.codigo.slice(0, 30))
+    if (!ok) { res.status(404).json({ error: 'Link não encontrado ou já desativado.' }); return }
+    res.json({ ok: true })
+  } catch (err) { log.error('erro ao desativar link privado', err, { phone, step: 'v2-rpu' }); res.status(500).json({ error: 'Não consegui desativar agora' }) }
 })
 // ─── V2 · CRI: criadores e influencers ───────────
 router.get('/api/app/v2/criador', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
@@ -1671,6 +1708,21 @@ router.get('/api/app/publico/roteiro/:codigo', limitar('rpu-abrir', 120, 60_000)
     log.error('erro ao abrir roteiro público', err, { step: 'v2-rpu' })
     res.status(500).json({ error: 'Erro interno' })
   }
+})
+// Roteiro por link privado (RPU-05.5 a 05.8 e 05.10): quem recebeu o link vê sem conta; buscador não indexa
+router.get('/api/app/publico/p/:codigo', limitar('rpu-privado', 120, 60_000), async (req: Request, res: Response) => {
+  try {
+    const { ip, via } = ipDeQuemUsa(req)
+    const codigo = String(req.params.codigo || '').slice(0, 30)
+    const r = await roteiroPorLinkPrivado(codigo)
+    res.set('X-Robots-Tag', 'noindex, nofollow').set('Cache-Control', 'no-store')
+    if (!r) { res.status(404).json({ error: 'Roteiro não encontrado' }); return }
+    if (r === 'desativado') { res.status(410).json({ error: 'Este roteiro não está mais disponível' }); return }
+    if (!ehODono(req, r.dono) && !excedeu(`rpu-p-visto:${codigo}`, String(ip || 'ip'), 1, 86_400_000) && !excedeu(`rpu-p-via:${codigo}`, String(via || 'via'), 200, 3600_000)) void contarAberturaPrivada(codigo)
+    const alertas = await alertasUrgentesDaCidade(r.destino).catch(() => [])
+    const { dono: _dono, ...publico } = r
+    res.json({ ...publico, alertas })
+  } catch (err) { log.error('erro ao abrir link privado', err, { step: 'v2-rpu' }); res.status(500).json({ error: 'Erro interno' }) }
 })
 router.post('/api/app/publico/roteiro/:codigo/usar', limitar('rpu-usar', 30, 3600_000), async (req: Request, res: Response) => {
   try {

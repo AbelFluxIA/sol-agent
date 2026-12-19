@@ -193,6 +193,7 @@ export async function excluirRoteiro(phone: string, itineraryId: string): Promis
     await tx.$executeRaw`update public.sol_roteiros_publicos set despublicado_em = now() where itinerary_id = ${it.id} and despublicado_em is null`
     await tx.$executeRaw`delete from public.sol_diarios where itinerary_id = ${it.id}`
     await tx.$executeRaw`delete from public.sol_grupos where itinerary_id = ${it.id}`
+    await tx.$executeRaw`delete from public.sol_links_privados where itinerary_id = ${it.id}`
     await tx.$executeRaw`update public.sol_viagens_link set itinerary_id = null where itinerary_id = ${it.id}`
     if (it.pdfUrl) await tx.$executeRaw`delete from public.generated_itineraries where pdf_url = ${it.pdfUrl}`
     const [vinculo] = await tx.$queryRaw<{ viagem_id: number | null }[]>`delete from public.sol_viagem_roteiros where itinerary_id = ${it.id} returning viagem_id::int as viagem_id`
