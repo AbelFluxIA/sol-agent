@@ -88,7 +88,7 @@ export async function passagensNaConversa(phone: string, args: ArgsDeVoos, canal
     const lugar = (l: { nome: string }, codigo: string) => (l.nome.toUpperCase() === codigo ? codigo : `${l.nome} (${codigo})`)
     const titulo = `${lugar(de, pedido.origem)} → ${lugar(para, pedido.destino)} · ${dataPorExtenso(pedido.ida)}${pedido.volta ? ` · volta ${dataPorExtenso(pedido.volta)}` : ''}`
     const caminho = `/app/v2/voos?de=${pedido.origem}&para=${pedido.destino}&ida=${pedido.ida}${pedido.volta ? `&volta=${pedido.volta}` : ''}`
-    const botoes: BotaoPronto[] = [{ texto: 'Ver onde comprar', tela: caminho }, { texto: 'Outro dia' }, { texto: pedido.volta ? 'Só a ida' : 'Ver a volta' }]
+    const botoes: BotaoPronto[] = [{ texto: 'Abrir a tela de voos', tela: caminho }, { texto: 'Outro dia' }, { texto: pedido.volta ? 'Só a ida' : 'Ver a volta' }]
 
     if (!busca.opcoes.length) {
       return { texto: `${titulo}\n\nNão achei passagem para esse dia. Quer que eu veja outro dia?`, botoes: [{ texto: 'Outro dia' }] }
