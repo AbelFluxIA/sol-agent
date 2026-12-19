@@ -38,7 +38,7 @@ import {
 } from '../services/presenca.service'
 import { criarReporte } from '../services/reportes.service'
 import { DICA_MAX, apagarDica, dicasDoLugar, escreverDica, esteveNoLugar, ocultarDica, votarUtil } from '../services/dicas.service'
-import { confirmarPresenca, criarGrupo, encerrarGrupo, entrarNoGrupo, fecharGrupo, incluirSugestao, meusGrupos, removerDoGrupo, sairDoGrupo, sugerirParada, tirarSugestao, verGrupo, votarSugestao } from '../services/grupos.service'
+import { confirmarPresenca, criarGrupo, encerrarGrupo, entrarNoGrupo, fecharGrupo, incluirSugestao, meusGrupos, removerDoGrupo, sairDoGrupo, sugerirParada, sugestaoParaDenuncia, tirarSugestao, verGrupo, votarSugestao } from '../services/grupos.service'
 import { definirDesbloqueio, equipeDesbloqueada, estaDesbloqueado, veV2 } from '../services/equipe.service'
 import { ehCriadorAprovado, pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, retirarProduto, vitrinePublica, contarClique, seloDoRoteiro } from '../services/criadores.service'
 import { meuDiario, salvarDiario, pedirPublicacao, despublicarDiario, diarioPublico } from '../services/diario.service'
@@ -1535,6 +1535,16 @@ grupo('incluir', async (phone, b) => {
 grupo('fechar', (phone, b) => fecharGrupo(phone, codigoDeGrupo(b.codigo), b.fechar !== false))
 grupo('presenca', (phone, b) => confirmarPresenca(phone, codigoDeGrupo(b.codigo), b.presenca))
 grupo('encerrar', (phone, b) => encerrarGrupo(phone, codigoDeGrupo(b.codigo)))
+router.post('/api/app/v2/grupo/denunciar', clientAuthMiddleware, exigirV2, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  if (excedeu('reportar', phone, 10, 3600_000)) { res.status(429).json({ error: 'Muitas denúncias em pouco tempo. Tente de novo mais tarde.' }); return }
+  try {
+    const s = await sugestaoParaDenuncia(phone, Number(req.body?.id) || 0)
+    if (!s) { res.status(404).json({ error: 'Sugestão não encontrada.' }); return }
+    const numero = await criarReporte(phone, 'app', { alvo: 'grupo', motivo: 'Sugestão ofensiva ou imprópria no grupo', detalhe: req.body?.detalhe, referencia: { texto: s.nome, onde: `sugestão em grupo, ${s.destino}`.slice(0, 60) } })
+    res.json({ ok: true, numero })
+  } catch (err) { log.error('erro ao denunciar sugestão de grupo', err, { phone, step: 'v2-gru' }); res.status(500).json({ error: 'Não consegui enviar agora' }) }
+})
 // Quem recebe o convite vê o roteiro (sem a hospedagem) e quantas pessoas já estão, sem precisar de conta
 router.get('/api/app/publico/grupo/:codigo', limitar('grupo-abrir', 120, 60_000), async (req: Request, res: Response) => {
   try {

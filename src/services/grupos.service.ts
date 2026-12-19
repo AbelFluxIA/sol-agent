@@ -71,7 +71,9 @@ export async function verGrupo(phone: string | null, ref: { codigo?: string; iti
   const nomeDono = apelidoPublico(it.conversation?.name) ?? 'Dono do roteiro'
   return {
     codigo: g.codigo, url: urlDoGrupo(g.codigo), papel, itineraryId: papel === 'dono' ? g.itinerary_id : null,
-    destino: it.destination || '', chegada: it.arrivalDate ?? null, saida: it.departureDate ?? null,
+    destino: it.destination || '',
+    // As datas da viagem são só para quem já está no grupo
+    chegada: dentro ? it.arrivalDate ?? null : null, saida: dentro ? it.departureDate ?? null : null,
     dono: nomeDono, fechado: !!g.fechado_em, cheio: membros.length + 1 >= GRUPO_MAX, max: GRUPO_MAX,
     roteiro: paradasPublicas(it.rawItinerary, await hospedagemDe(it.id)),
     // Quem não é do grupo vê só quantas pessoas são, sem nomes
@@ -146,6 +148,15 @@ export async function sugerirParada(phone: string, codigo: string, nomeBruto: un
 async function sugestaoDoGrupo(id: number) {
   const [s] = await prisma.$queryRaw<any[]>`select s.id, s.grupo_id, s.phone, s.nome, s.estado, g.codigo from public.sol_grupo_sugestoes s join public.sol_grupos g on g.id = s.grupo_id where s.id = ${id}`
   return s ? { id: Number(s.id), phone: s.phone as string, nome: s.nome as string, estado: s.estado as string, codigo: s.codigo as string } : null
+}
+
+/** Texto de uma sugestão, para quem é do grupo denunciar à equipe (RA-V2-04) */
+export async function sugestaoParaDenuncia(phone: string, id: number): Promise<{ nome: string; destino: string } | null> {
+  const s = await sugestaoDoGrupo(id)
+  const g = s ? await grupoPorCodigo(s.codigo) : null
+  if (!s || !g || (await papelDe(g, phone)) === 'visitante') return null
+  const it = await prisma.itinerary.findUnique({ where: { id: g.itinerary_id }, select: { destination: true } })
+  return { nome: s.nome, destino: it?.destination || '' }
 }
 
 /** GRU-02.2: votar ("quero" / "outra") ou tirar o voto (null). Um voto por pessoa, que pode mudar. */

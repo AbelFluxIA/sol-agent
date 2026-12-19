@@ -19,8 +19,10 @@ export const MOTIVOS = [
   'Link de produto suspeito ou golpe',
   // dica de viajante (RA-DIC-02)
   'Dica ofensiva, enganosa ou com contato',
+  // sugestão de parada num roteiro em grupo (RA-V2-04)
+  'Sugestão ofensiva ou imprópria no grupo',
 ] as const
-const ALVOS = new Set(['resposta', 'foto', 'foto_compartilhada', 'pagina_publica', 'dica'])
+const ALVOS = new Set(['resposta', 'foto', 'foto_compartilhada', 'pagina_publica', 'dica', 'grupo'])
 export const numeroDoReporte = (id: number | bigint) => `R-${String(id).padStart(4, '0')}`
 
 export interface PedidoDeReporte { alvo?: unknown; motivo?: unknown; detalhe?: unknown; referencia?: { texto?: unknown; foto?: unknown; viagem?: unknown; diario?: unknown; roteiro?: unknown; criador?: unknown; dica?: unknown; onde?: unknown } }
