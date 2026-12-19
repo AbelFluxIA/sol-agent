@@ -821,7 +821,7 @@ const tentativasDeIdade = new Map<string, number[]>()
 // Conta que ainda não pode usar roteiros e compras: sem aceite dos termos, ou menor de 18 anos (RA-CAD).
 // Devolve a mensagem para a pessoa, ou null se está tudo certo.
 const idadeEm = (nasc: string) => { const h = new Date(); const n = new Date(`${nasc}T12:00:00Z`); let i = h.getUTCFullYear() - n.getUTCFullYear(); if (h.getUTCMonth() < n.getUTCMonth() || (h.getUTCMonth() === n.getUTCMonth() && h.getUTCDate() < n.getUTCDate())) i--; return i }
-async function barreiraDeConta(phone: string): Promise<string | null> {
+export async function barreiraDeConta(phone: string): Promise<string | null> {
   if (config.revisor.phone && phone === config.revisor.phone) return null
   const [aceites, cadastro] = await Promise.all([consentimentos(phone), lerCadastro(phone)])
   if (!aceites.termos?.aceito) return 'Para continuar, aceite os termos de uso no cadastro do app.'
@@ -1282,7 +1282,7 @@ router.post('/api/app/equipe/desbloqueio', clientAuthMiddleware, async (req: Req
 })
 
 // ─── V2 · RPU: roteiro público compartilhável (só criador aprovado publica, RA-RPU-09) ───
-function exigirV2(req: Request, res: Response, next: NextFunction) {
+export function exigirV2(req: Request, res: Response, next: NextFunction) {
   if (veV2((req as any).clientPhone as string)) { next(); return }
   res.status(403).json({ error: 'Este recurso ainda não está disponível para a sua conta.' })
 }
