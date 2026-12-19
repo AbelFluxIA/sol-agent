@@ -19,7 +19,7 @@ const diaDaSemana = (iso: string) => new Date(`${iso}T12:00:00Z`).getUTCDay()
 const dataCurta = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 
 // Mesma pessoa mexendo nas datas várias vezes: o horário do lugar é lido uma vez e vale por 10 minutos
-interface Lido { ate: number; fechadoDeVez: boolean; periodos: Parameters<typeof abertoEm>[0] | null }
+interface Lido { ate: number; achou: boolean; fechadoDeVez: boolean; periodos: Parameters<typeof abertoEm>[0] | null }
 const lidos = new Map<string, Lido>()
 async function lerHorario(nome: string, destino: string, centro: { lat: number; lng: number } | null): Promise<Lido | null> {
   const chave = `${destino}|${nome}`.toLowerCase()
@@ -27,7 +27,7 @@ async function lerHorario(nome: string, destino: string, centro: { lat: number; 
   if (g && g.ate > Date.now()) return g
   if (!podeConsultarGoogle()) return null
   const lugar = await lerLugar(`${nome}, ${destino}`, centro, 'id,businessStatus,regularOpeningHours.periods').catch(() => null)
-  const lido: Lido = { ate: Date.now() + 600_000, fechadoDeVez: lugar?.estado === 'CLOSED_PERMANENTLY' || lugar?.estado === 'CLOSED_TEMPORARILY', periodos: lugar?.periodos ?? null }
+  const lido: Lido = { ate: Date.now() + 600_000, achou: !!lugar, fechadoDeVez: lugar?.estado === 'CLOSED_PERMANENTLY' || lugar?.estado === 'CLOSED_TEMPORARILY', periodos: lugar?.periodos ?? null }
   lidos.set(chave, lido)
   if (lidos.size > 800) { const agora = Date.now(); for (const [k, v] of lidos) if (v.ate < agora) lidos.delete(k) }
   return lido
@@ -56,7 +56,7 @@ export async function conferirParaDatas(codigo: string, chegada: string, saida: 
     if (data > saida) { resultado[i] = { dia: p.dia, nome: p.nome, estado: 'sem-dados', texto: 'Fica fora das suas datas' }; return }
     if (i >= MAX_PARADAS) { semConferencia++; resultado[i] = { dia: p.dia, nome: p.nome, estado: 'sem-dados', texto: 'A Sol confere quando montar o roteiro' }; return }
     const lido = await lerHorario(p.nome, r.destino, centro)
-    if (!lido) { semConferencia++; resultado[i] = { dia: p.dia, nome: p.nome, estado: 'sem-dados', texto: 'A Sol confere quando montar o roteiro' }; return }
+    if (!lido || !lido.achou) { semConferencia++; resultado[i] = { dia: p.dia, nome: p.nome, estado: 'sem-dados', texto: 'A Sol confere quando montar o roteiro' }; return }
     if (lido.fechadoDeVez) { resultado[i] = { dia: p.dia, nome: p.nome, estado: 'fechado', texto: 'Consta como fechado no Google' }; return }
     const min = minutos(p.hora)
     const aberto = min == null ? null : abertoEm(lido.periodos ?? undefined, diaDaSemana(data), min)

@@ -93,7 +93,6 @@ export async function pdfDoDiario(phone: string, itineraryId: string): Promise<{
 
   let fotosPostas = 0, fotosDeFora = 0
   for (const dia of d.dias) {
-    const comConteudo = dia.paradas.filter(p => p.nota || p.fotos.some(f => !f.oculta))
     garantir(60)
     pagina.drawLine({ start: { x: MARGEM, y }, end: { x: LARGURA - MARGEM, y }, thickness: 1, color: LINHA })
     y -= 14
@@ -101,7 +100,6 @@ export async function pdfDoDiario(phone: string, itineraryId: string): Promise<{
     escrever(quando, negrito, 17, AZUL)
     y -= 4
     // Sem nota e sem foto, a parada entra só com hora e nome (o diário funciona só com os nomes das paradas)
-    void comConteudo
     for (const p of dia.paradas) {
       garantir(34)
       escrever(`${p.hora}  ${p.nome}`, negrito, 12.5, TEXTO)
