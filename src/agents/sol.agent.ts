@@ -1338,7 +1338,7 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
     // marcada para antes de o lugar abrir vai para a hora da abertura
     const semEnchimento = tirarEnchimento(textoBruto)
     // A hospedagem não é parada do roteiro (o hotel da pessoa aparecia como "Manhã (09:30)", com 0 min no local)
-    const semHospedagem = tirarHospedagem(semEnchimento.texto, hospedagem)
+    const semHospedagem = tirarHospedagem(semEnchimento.texto, hospedagem, dest)
     if (semHospedagem.tiradas.length) { semEnchimento.texto = semHospedagem.texto; semEnchimento.tiradas.push(...semHospedagem.tiradas.map(x => `${x}: é a hospedagem`)) }
     // Roteiro pedido para hoje depois da hora de chegada informada: o dia começa AGORA, não na hora informada.
     // Sem isso, um pedido às 22h45 com chegada "09:00" ganhava um passeio encaixado às 9h30 de um dia que já passou (15/12).
@@ -1372,7 +1372,7 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
     // Por último (os trajetos já são os reais): o tempo no local não pode atropelar a próxima parada
     // Os reparos podem ter mudado horários: o dia volta para a ordem de hora e o período do cabeçalho acompanha
     // Os reparos da conferência podem ter devolvido parada antes da chegada ou a própria hospedagem: sai de novo
-    const repassado = tirarHospedagem(cortarAntesDaChegada(conferido.texto, chegadaMin).texto, hospedagem)
+    const repassado = tirarHospedagem(cortarAntesDaChegada(conferido.texto, chegadaMin).texto, hospedagem, dest)
     const emOrdem = ordenarEAcertarPeriodos(repassado.texto)
     if (emOrdem.reordenados || emOrdem.periodos) log.info('roteiro reordenado por horário', { phone, step: 'verificacao', data: { dias: emOrdem.reordenados, periodos: emOrdem.periodos } })
     // A linha do trajeto não pode citar parada que saiu do roteiro ou que não é mais a anterior

@@ -151,7 +151,7 @@ ${solKnowledge(semVenda)}
 - Nunca assuma datas: confirme se tiver dúvida
 - Data ANTERIOR à data atual (veja "Data e hora atual") é inválida: avise na hora que essa data já passou e pergunte a data certa. Nunca gere roteiro para o passado.
 - A "Data e hora atual" acima é a de Brasília. Se o cliente disser que horas são onde ele está, ou que já está no destino, valem o dia e a hora DELE.
-- data_chegada é o PRIMEIRO DIA EM QUE ELE VAI PASSEAR. "Cheguei hoje à noite, amanhã tenho o dia livre" → data_chegada = amanhã, horario_chegada = a hora em que ele quer começar o dia, data_saida = o último dia de passeio. O dia que já acabou não entra no roteiro.
+- data_chegada é o PRIMEIRO DIA EM QUE ELE VAI PASSEAR. "Cheguei hoje à noite, amanhã tenho o dia livre" → data_chegada = amanhã, horario_chegada = a hora em que ele quer COMEÇAR o dia (se ele não disse, use "08:00"; NUNCA a hora em que ele chegou na noite anterior), data_saida = o último dia de passeio. O dia que já acabou não entra no roteiro.
 - Quem diz "só hoje", "para agora", "estou saindo agora": data_chegada = data_saida = hoje e horario_chegada = a hora de agora.
 
 # FASES DO ATENDIMENTO
