@@ -9,7 +9,7 @@ import { registrarConversao, limparPrazoGuia, resumoIndicacao } from '../service
 import { lerCadastro } from '../services/presenca.service'
 import { log } from '../logger'
 import { filaDeRoteiros } from '../services/fila.service'
-import { buildSolSystemPrompt } from '../prompts/sol.prompts'
+import { buildSolSystemPrompt, pedeSoConfirmacao, AVISO_SEM_CONFIRMACAO } from '../prompts/sol.prompts'
 import { solTools, GerarRoteirArgs, RoteiroPersonalizadoArgs, BuscarSugestaoArgs } from '../tools/sol.tools'
 
 import {
@@ -41,8 +41,9 @@ import { avisosParaConversa } from '../services/avisos.service'
 import { formatoDeConversa } from '../services/formato'
 import { separarBotoes, guardarBotoes, esquecerBotoes } from '../services/botoes-prontos'
 import { ferramentaDeVoos, NOME_DA_FERRAMENTA_DE_VOOS, passagensNaConversa, podeBuscarVoosNaConversa, type ArgsDeVoos } from '../services/voos-conversa.service'
-import { acertarReferenciasDeTrajeto, ordenarEAcertarPeriodos, tirarEnchimento, ajustarHorarios, fecharTempos, garantirIdaParaEmbarque, cortarDepoisDaVolta, minutos as minutosDaHora, lerParadas as lerParadasDoTexto, nomeDoLugarNaLinha, cortarAntesDaChegada, tirarHospedagem, tirarEspremidas, pedidosQueFaltam } from '../services/roteiro-texto'
-import { geocodeDestination, agoraNoDestino } from '../services/weather.service'
+import { acertarReferenciasDeTrajeto, ordenarEAcertarPeriodos, tirarEnchimento, ajustarHorarios, fecharTempos, garantirIdaParaEmbarque, cortarDepoisDaVolta, minutos as minutosDaHora, lerParadas as lerParadasDoTexto, nomeDoLugarNaLinha, cortarAntesDaChegada, tirarHospedagem, tirarEspremidas, tirarRefeicoesSeguidas, pedidosQueFaltam } from '../services/roteiro-texto'
+import { geocodeDestination, agoraNoDestino, rotuloDoDestino } from '../services/weather.service'
+import { grupoSemCasalErrado } from '../services/estimativa.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
 import { addPhotoToMuralWithNarration } from '../services/mural.service'
 import { generateStoryImage, uploadStoryImage } from '../services/story.service'
@@ -498,11 +499,12 @@ export async function processMessage(
   const voosContext = comVoos
     ? '\n\n[PASSAGENS AÉREAS: quando o cliente pedir preço de passagem ou de voo entre duas cidades, use a ferramenta buscar_passagens. Com a cidade de saída, a de chegada e o dia da ida em mãos, chame a ferramenta NA HORA, como só ida: não pergunte pela volta nem peça confirmação. Só pergunte quando faltar a cidade de saída, a de chegada ou o dia exato da ida (mês sem dia não basta). Se o cliente pedir ida e volta, preencha também a volta. Destino indisponível para ROTEIRO não impede a busca de passagem: busque normalmente. Nunca invente preço, horário nem companhia. Se o cliente responder "Outro dia" ou "Ver a volta", pergunte a data e busque de novo com as mesmas cidades. A Sol não vende nem reserva passagem.]'
     : ''
-  const response = await openai.chat.completions.create({
+  const pedirResposta = (aviso?: string) => openai.chat.completions.create({
     model: config.openai.model,
     messages: [
       { role: 'system', content: (profileContext ? profileContext.trim() + '\n\n' : '') + buildSolSystemPrompt(channel === 'app' && estaNoAppDeLoja(phone)) + guiaContext + voosContext },
       ...history,
+      ...(aviso ? [{ role: 'system' as const, content: aviso }] : []),
     ],
     tools: comVoos ? [...solTools, ferramentaDeVoos] : solTools,
     tool_choice: 'auto',
@@ -510,18 +512,30 @@ export async function processMessage(
     temperature: 0.9, // 1.2 gerava frases sem sentido ("pronunciando vinca no plural")
     ...reasoningEffortParam,
   })
-
-  const message = response.choices[0]?.message
-
-  logApiUsage({
+  const contarUso = (r: Awaited<ReturnType<typeof pedirResposta>>) => logApiUsage({
     phone,
     conversationId: conversation.id,
     provider: 'openai',
     model: config.openai.model,
     callType: 'chat',
-    inputTokens: response.usage?.prompt_tokens ?? 0,
-    outputTokens: response.usage?.completion_tokens ?? 0,
+    inputTokens: r.usage?.prompt_tokens ?? 0,
+    outputTokens: r.usage?.completion_tokens ?? 0,
   })
+  const response = await pedirResposta()
+  contarUso(response)
+  let message = response.choices[0]?.message
+  // A Sol ia pedir uma confirmação antes de montar o roteiro (já tendo o que precisa): pede de novo, uma vez, sem a
+  // confirmação. Só vale a segunda resposta se ela chamar a ferramenta; senão fica a primeira.
+  if (message && !message.tool_calls?.length && pedeSoConfirmacao(message.content ?? '')) {
+    const segunda = await pedirResposta(AVISO_SEM_CONFIRMACAO).catch(() => null)
+    if (segunda) {
+      contarUso(segunda)
+      const outra = segunda.choices[0]?.message
+      const gerou = outra?.tool_calls?.[0]?.function.name === 'gerar_roteiro_de_viagem'
+      log.info('pergunta só de confirmação antes do roteiro: pedido de novo', { phone, step: 'chat', data: { gerou } })
+      if (gerou) message = outra
+    }
+  }
 
   // 5. Se a Sol quer chamar uma tool
   if (message?.tool_calls && message.tool_calls.length > 0) {
@@ -1012,6 +1026,22 @@ async function atenderPedidoDeRoteiro(phone: string, args: GerarRoteirArgs, chan
     guardarExtras(phone, { transporte: antes?.transporte, partida: antes?.partida, paradasDoModelo: antes?.paradasDoModelo, importadoDe: antes?.importadoDe, pedidos })
     log.info('pedidos da conversa guardados para o roteiro', { phone, step: 'roteiro-pedidos', data: { lugares: lugaresPedidos, naoQuer: naoQuer || null, deslocamento: desloca ?? null, outros: outros || null } })
   }
+  // Nome do destino sem complemento inventado ("Amsterdã - NH" → "Amsterdã - Países Baixos")
+  if (args.destino) {
+    const rotulo = await rotuloDoDestino(args.destino).catch(() => args.destino)
+    if (rotulo && rotulo !== args.destino) { log.info('nome do destino acertado', { phone, step: 'roteiro-destino', data: { de: args.destino, para: rotulo } }); args.destino = rotulo }
+  }
+  // "Casal" só quando a pessoa disse que é casal (pedido pela conversa; no app a própria pessoa marca quem vai)
+  if (channel !== 'app' || !/^📝 Pedido de roteiro pelo app/.test((await getRecentMessages(phone, 1).catch(() => []))[0]?.content ?? '')) {
+    const falas = await prisma.message.findMany({ where: { conversation: { phone }, role: 'user', createdAt: { gte: new Date(Date.now() - 48 * 3600_000) } }, orderBy: { createdAt: 'desc' }, take: 30, select: { content: true } })
+      .then(ms => ms.map(m => String(m.content ?? ''))).catch(() => [] as string[])
+    const acerto = grupoSemCasalErrado(String(args.sozinho_ou_acompanhado ?? ''), String(args.perfil_do_turista ?? ''), falas)
+    if (acerto.mudou) {
+      log.info('grupo acertado: a pessoa não disse que é casal', { phone, step: 'roteiro-perfil', data: { de: args.sozinho_ou_acompanhado, para: acerto.grupo } })
+      args.sozinho_ou_acompanhado = acerto.grupo
+      args.perfil_do_turista = acerto.perfil
+    }
+  }
   const {
     destino,
     perfil_do_turista,
@@ -1037,6 +1067,23 @@ async function atenderPedidoDeRoteiro(phone: string, args: GerarRoteirArgs, chan
     return responder(phone, channel, formatoOk && data_chegada < hoje
       ? `Essas datas (${formatarData(data_chegada)}) já passaram. Para quando é a viagem? Me diz o dia de chegada e o de volta.`
       : 'Não entendi as datas. Me diz o dia de chegada e o de volta (por exemplo, 20/12 a 22/12).', 600)
+  }
+
+  // Roteiro que começa num dia que ainda vai chegar, com hora de "chegada" que não é hora de passeio:
+  // - madrugada (00:00 a 04:59): quem já está lá ou chega de madrugada começa de manhã;
+  // - "cheguei agora, 23h30, amanhã começo": a IA às vezes manda AMANHÃ com a hora de AGORA. Se a hora informada é
+  //   tarde da noite e bate com a hora de agora (no destino ou em Brasília), era a hora da chegada de hoje.
+  {
+    const informada = minutosDaHora(horario_chegada ?? '')
+    const [hb, mb] = new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour12: false, hour: '2-digit', minute: '2-digit' }).split(':').map(Number)
+    const perto = (x: number, y: number) => Math.abs(x - y) <= 60 || Math.abs(x - y) >= 1380
+    const amanha = new Date(Date.parse(`${noDestino.data}T12:00:00Z`) + 86400000).toISOString().slice(0, 10)
+    const madrugada = informada !== null && informada < 5 * 60 && data_chegada > noDestino.data
+    const horaDeAgora = informada !== null && informada >= 21 * 60 + 30 && data_chegada === amanha && (perto(informada, noDestino.minutos) || perto(informada, hb * 60 + mb))
+    if (madrugada || horaDeAgora) {
+      log.info('hora de início acertada para 08:00', { phone, step: 'roteiro-datas', data: { de: horario_chegada, motivo: madrugada ? 'madrugada' : 'era a hora de agora' } })
+      horario_chegada = '08:00'
+    }
   }
 
   // Chegada tarde da noite (ou pedido feito tarde da noite para "hoje") numa viagem de mais de um dia: o primeiro
@@ -1367,7 +1414,7 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
       : await garantirImperdiveis(comInteresses.texto, { destino: dest, datas: datasDaViagem, perfil: perfilDaPessoa, evitar: [...(pedidos?.naoQuer ? [pedidos.naoQuer] : []), ...(contexto?.naoGostou ?? []), ...(contexto?.jaFeitos ?? []), ...(latestIt?.visitedNotes ? latestIt.visitedNotes.split('\n') : [])], phone, itineraryId: latestIt?.id })
           .catch(() => ({ texto: comInteresses.texto, lista: [] as string[], incluido: null as string | null }))
     const conferido = await log.timed(phone, 'conferencia-google', () =>
-      conferirRoteiro(postais.texto, { destino: dest, datas: datasDaViagem, centro, perfil: `${touristProfile || 'Turista geral'}, ${groupType || 'solo'}`, phone, itineraryId: latestIt?.id, partida: lerExtras(phone)?.partida ?? null, hospedagem, chegadaMin, modoDeAndar: pedidos?.deslocamento ?? null, saidaMin: departureTime ? minutosDaHora(departureTime) : (transportMode === 'local' || !transportMode ? 22 * 60 : null) })
+      conferirRoteiro(postais.texto, { destino: dest, datas: datasDaViagem, centro, perfil: `${touristProfile || 'Turista geral'}, ${groupType || 'solo'}`, phone, itineraryId: latestIt?.id, partida: lerExtras(phone)?.partida ?? null, hospedagem, chegadaMin, modoDeAndar: pedidos?.deslocamento ?? null, pedidos: pedidos?.lugares ?? [], saidaMin: departureTime ? minutosDaHora(departureTime) : (transportMode === 'local' || !transportMode ? 22 * 60 : null) })
     )
     // Por último (os trajetos já são os reais): o tempo no local não pode atropelar a próxima parada
     // Os reparos podem ter mudado horários: o dia volta para a ordem de hora e o período do cabeçalho acompanha
@@ -1379,7 +1426,11 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
     // Parada espremida entre duas (começa quando a anterior mal começou) sai; lugar pedido pela pessoa nunca
     const semEspremidas = tirarEspremidas(emOrdem.texto, pedidos?.lugares ?? [])
     if (semEspremidas.tiradas.length) log.info('paradas espremidas tiradas', { phone, step: 'verificacao', data: { tiradas: semEspremidas.tiradas } })
-    const referencias = acertarReferenciasDeTrajeto(semEspremidas.texto)
+    // Duas refeições seguidas no mesmo horário de comer: a conferência já tira com a ajuda do mapa; aqui vale o que o
+    // próprio texto diz (quando o mapa não foi consultado)
+    const semRepetida = tirarRefeicoesSeguidas(semEspremidas.texto, pedidos?.lugares ?? [])
+    if (semRepetida.tiradas.length) log.info('refeições seguidas: uma saiu do roteiro', { phone, step: 'verificacao', data: { tiradas: semRepetida.tiradas } })
+    const referencias = acertarReferenciasDeTrajeto(semRepetida.texto)
     const tempos = fecharTempos(referencias.texto, cabeNoHorarioEscrito)
     if (tempos.ajustes.length) log.info('tempos no local encurtados para caber', { phone, step: 'verificacao', data: { ajustes: tempos.ajustes } })
     // Trava de segurança: os ajustes nunca podem mudar o número de dias. Se mudou (bloco da IA fora do
@@ -1408,7 +1459,7 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
         cartoesPostais: postais.lista, cartaoPostalIncluido: postais.incluido,
         interessesIncluidosDepois: comInteresses.incluidos,
         conferencia: { paradas: conferido.paradas, ok: conferido.ok, trocadas: conferido.trocadas, reprovadas: conferido.reprovadas ?? [] },
-        ajustes: { tiradas: [...semEnchimento.tiradas, ...semEspremidas.tiradas.map(x => `${x}: espremida entre duas paradas`)], horarios: acertado.ajustes, tempos: tempos.ajustes },
+        ajustes: { tiradas: [...semEnchimento.tiradas, ...semEspremidas.tiradas.map(x => `${x}: espremida entre duas paradas`), ...semRepetida.tiradas.map(x => `${x}: segunda refeição seguida`)], horarios: acertado.ajustes, tempos: tempos.ajustes },
         pedidosDaConversa: pedidos ? { ...pedidos, faltando: pedidosFaltando } : null,
         agoraNoDestino: { data: agoraLa.data, minutos: agoraLa.minutos, fuso: agoraLa.fuso },
       }

@@ -38,6 +38,35 @@ function numero(s: string): number {
 }
 
 // Quantas pessoas vão, a partir do grupo gravado no roteiro ("sozinho", "casal", "família com 2 adultos e 1 criança (até 12 anos)")
+// "Casal" só quando a pessoa disse que é casal. Em 20/12 quem viajava com uma amiga ficou gravada como "casal" (a
+// pergunta só oferecia "sozinho, casal, família") e o roteiro veio com programa romântico. Olha o que a PESSOA
+// escreveu na conversa: se ela citou amigo, amiga ou parente e não citou par (casal, namorado, marido, esposa...),
+// o grupo vira "2 pessoas" com quem ela disse. Sem certeza, fica como veio.
+export function grupoSemCasalErrado(grupo: string, perfil: string, falasDaPessoa: string[]): { grupo: string; perfil: string; mudou: boolean } {
+  const igual = { grupo, perfil, mudou: false }
+  if (!/\bcasal\b/i.test(grupo) && !/\bcasal\b/i.test(perfil)) return igual
+  // sem acento: o \b do JavaScript não entende "irmã" e "mãe"
+  const falas = falasDaPessoa.join(' \n ').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  if (/\b(casal|namorad[oa]|marido|espos[oa]|noiv[oa]|minha mulher|companheir[oa]|conjuge|lua de mel|romantic[oa]|parceir[oa]|a dois|nos dois|meu amor|meu bem|mozao)\b/.test(falas)) return igual
+  const m = falas.match(/\b(?:com|e)\s+(?:(a|o|um|uma|minha|meu|minhas|meus|duas|dois|umas|uns)\s+)?(amigas?|amigos?|colegas?|irmas?|irmaos?|mae|pai|prim[oa]s?|filh[oa]s?|sobrinh[oa]s?|ti[oa]s?|avos?)\b/)
+  if (!m) return igual
+  const ESCRITA: Record<string, string> = { irma: 'irmã', irmas: 'irmãs', irmao: 'irmão', irmaos: 'irmãos', mae: 'mãe', avo: 'avó', avos: 'avós' }
+  const quem = ESCRITA[m[2]] ?? m[2]
+  const dois = /^(duas|dois)$/.test(m[1] ?? '')
+  const plural = /s$/.test(m[2]) && !dois
+  const feminino = /^(amiga|irma|mae|prima|filha|sobrinha|tia|avo)$/.test(m[2])
+  // Quantas pessoas, se ela disse ("somos 4", "em 5 pessoas"); o rótulo não leva a palavra "casal" (lerPessoas contaria 2)
+  const total = Number(falas.match(/\bsomos\s+(?:em\s+)?(\d{1,2})\b|\bem\s+(\d{1,2})\s+pessoas\b/)?.slice(1).find(Boolean) ?? 0)
+  const novo = plural ? `${total >= 2 && total <= 12 ? `${total} pessoas: ` : ''}grupo com ${quem}`
+    : dois ? `3 pessoas: com ${m[1]} ${quem}`
+    : `2 pessoas: com ${m[2] === 'mae' ? 'a mãe' : m[2] === 'pai' ? 'o pai' : `${feminino ? 'uma' : 'um'} ${quem}`}`
+  return {
+    grupo: /\bcasal\b/i.test(grupo) ? novo : grupo,
+    perfil: perfil.replace(/\bcasal\b/gi, plural || dois ? 'grupo de amigos ou familiares' : 'duas pessoas (amizade ou família, não é par romântico)'),
+    mudou: true,
+  }
+}
+
 export function lerPessoas(grupo: string | null | undefined): Estimativa['pessoas'] {
   const g = (grupo ?? '').toLowerCase()
   const n = (re: RegExp) => { const m = g.match(re); return m ? Math.min(Math.max(parseInt(m[1], 10), 0), 12) : null }

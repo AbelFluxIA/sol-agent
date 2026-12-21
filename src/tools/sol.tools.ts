@@ -6,13 +6,13 @@ export const solTools: OpenAI.Chat.ChatCompletionTool[] = [
     function: {
       name: 'gerar_roteiro_de_viagem',
       description:
-        'Gera um roteiro de viagem personalizado. Chame SOMENTE após coletar as 9 informações: nome, destino, cidade de origem, datas, horário de chegada, interesses/estilo, composição do grupo, hospedagem e horário de volta. Tudo o que o cliente pediu para o roteiro na conversa (lugares, o que não quer, como se desloca) TEM de ir nos campos lugares_pedidos, nao_quer, como_se_desloca e outros_pedidos: o que não for passado aqui NÃO entra no roteiro.',
+        'Gera um roteiro de viagem personalizado. Chame SOMENTE após coletar as 9 informações: nome, destino, cidade de origem, datas, horário de chegada, interesses/estilo, composição do grupo, hospedagem e horário de volta. EXCEÇÃO: quem JÁ ESTÁ no destino (ou chegou na véspera) não tem horário de chegada nem cidade de origem a informar: chame direto, sem perguntar isso. Tudo o que o cliente pediu para o roteiro na conversa (lugares, o que não quer, como se desloca) TEM de ir nos campos lugares_pedidos, nao_quer, como_se_desloca e outros_pedidos: o que não for passado aqui NÃO entra no roteiro.',
       parameters: {
         type: 'object',
         properties: {
           destino: {
             type: 'string',
-            description: 'Cidade e país/estado do destino. Ex: "João Pessoa - PB", "Lisboa - Portugal", "Paris - França", "Buenos Aires - Argentina"',
+            description: 'Cidade e país/estado do destino. No Brasil: "Cidade - UF" (ex: "João Pessoa - PB"). Fora do Brasil: "Cidade - País" com o nome do país por extenso (ex: "Lisboa - Portugal", "Paris - França", "Amsterdã - Países Baixos", "Nova York - Estados Unidos"). NUNCA use sigla de província, região ou estado de outro país ("NH", "NY", "CA") nem sigla de estado brasileiro para cidade de fora. Se o destino for um estado brasileiro inteiro, escreva só o nome dele ("Paraíba").',
           },
           data_chegada: {
             type: 'string',
@@ -24,7 +24,7 @@ export const solTools: OpenAI.Chat.ChatCompletionTool[] = [
           },
           horario_chegada: {
             type: 'string',
-            description: 'Horário aproximado de chegada, ex: "14:00"',
+            description: 'Hora em que o passeio pode começar no primeiro dia, ex: "14:00". Quem chega de viagem: a hora da chegada. Quem JÁ ESTÁ no destino: a hora de agora (roteiro para hoje) ou "08:00" (roteiro que começa amanhã ou depois), SEM perguntar. Nunca "00:00".',
           },
           perfil_do_turista: {
             type: 'string',
@@ -42,7 +42,7 @@ NUNCA escreva apenas "viajante econômico" sem especificar o tipo de experiênci
           },
           sozinho_ou_acompanhado: {
             type: 'string',
-            description: 'Composição do grupo. Ex: "casal", "família com 2 crianças", "solo"',
+            description: 'Composição do grupo, do jeito que o cliente disse, com o número de pessoas. Ex: "solo", "casal", "2 adultos: com uma amiga", "4 adultos: grupo de amigos", "2 adultos: mãe e filha", "família com 2 adultos e 2 crianças". NUNCA escreva "casal" se ele não disse que é casal (namorado, namorada, marido, esposa): amigo, amiga, irmã, mãe, filho ou colega NÃO é casal. Vale o mesmo dentro de perfil_do_turista.',
           },
           nome_turista: {
             type: 'string',

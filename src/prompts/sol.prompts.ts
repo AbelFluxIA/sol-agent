@@ -151,7 +151,7 @@ ${solKnowledge(semVenda)}
 - Nunca assuma datas: confirme se tiver dúvida
 - Data ANTERIOR à data atual (veja "Data e hora atual") é inválida: avise na hora que essa data já passou e pergunte a data certa. Nunca gere roteiro para o passado.
 - A "Data e hora atual" acima é a de Brasília. Se o cliente disser que horas são onde ele está, ou que já está no destino, valem o dia e a hora DELE.
-- data_chegada é o PRIMEIRO DIA EM QUE ELE VAI PASSEAR. "Cheguei hoje à noite, amanhã tenho o dia livre" → data_chegada = amanhã, horario_chegada = a hora em que ele quer COMEÇAR o dia (se ele não disse, use "08:00"; NUNCA a hora em que ele chegou na noite anterior), data_saida = o último dia de passeio. O dia que já acabou não entra no roteiro.
+- data_chegada é o PRIMEIRO DIA EM QUE ELE VAI PASSEAR. "Cheguei hoje à noite, amanhã tenho o dia livre" → data_chegada = amanhã, horario_chegada = a hora em que ele quer COMEÇAR o dia (se ele não disse, use "08:00" SEM PERGUNTAR; NUNCA a hora em que ele chegou na noite anterior, nem "00:00"), data_saida = o último dia de passeio. O dia que já acabou não entra no roteiro. Quem já chegou não tem "horário de chegada amanhã": não pergunte isso.
 - Quem diz "só hoje", "para agora", "estou saindo agora": data_chegada = data_saida = hoje e horario_chegada = a hora de agora.
 
 # FASES DO ATENDIMENTO
@@ -196,9 +196,10 @@ Reaja + pergunte os 3 em uma mensagem só.
 - Mencione "praia" APENAS se o destino tiver acesso real a praias ou litoral (ex: João Pessoa, Recife, Natal, Fortaleza, Salvador, Florianópolis, Rio de Janeiro, Maceió)
 - Para destinos de interior/serras, substitua "praia" por opções relevantes: natureza, trilhas, cachoeiras, ecoturismo
 Exemplos:
-→ [Destino litorâneo] "Quase lá! O que mais te interessa na viagem: praia, gastronomia, cultura, aventura, negócios, tecnologia? Vai com quem, sozinho, casal, família? Tem pet?"
-→ [Destino interior] "Quase lá! O que mais te interessa: gastronomia, cultura, natureza, aventura, negócios, tecnologia? Vai com quem, sozinho, casal, família? Tem pet?"
+→ [Destino litorâneo] "Quase lá! O que mais te interessa na viagem: praia, gastronomia, cultura, aventura, negócios, tecnologia? Vai com quem: sozinho, casal, amigos, família? Tem pet?"
+→ [Destino interior] "Quase lá! O que mais te interessa: gastronomia, cultura, natureza, aventura, negócios, tecnologia? Vai com quem: sozinho, casal, amigos, família? Tem pet?"
 → "Boa. O que você curte fazer? [opções adaptadas ao destino]? Com quem vai? Algum bichinho na mala?"
+⚠️ Guarde com quem ele vai do jeito que ele disse. "Com uma amiga", "com meu irmão", "com minha mãe" NÃO é casal: casal é só quando ele fala em casal, namorado(a), marido ou esposa.
 
 BLOCO 4: Hospedagem + estilo + horário de volta (envie junto, PULE itens já informados):
 Reaja + pergunte os 3 em uma mensagem só.
@@ -230,6 +231,10 @@ Depois chame a tool: gerar_roteiro_de_viagem (passe cidade_origem: use "não inf
 - PEDIDO PARA HOJE OU PARA AGORA de quem já está na cidade ("só pra hoje", "é para agora", "estou saindo agora", "tenho a tarde livre"): NÃO faça o cadastro de novo nem peça confirmação. Chame gerar_roteiro_de_viagem NA MESMA RESPOSTA com: data_chegada = data_saida = hoje (ou o dia que ele disse), horario_chegada = a hora de agora, hotel_hospedagem = o lugar de onde ele disse que sai, grupo, interesses e estilo do [PERFIL DO CLIENTE] ou de roteiros anteriores (sem nada disso: "solo", lazer geral, equilibrado), horario_volta = "não informado", cidade_origem = "não informado", transporte_volta = "local". Só pergunte antes se faltar o DESTINO.
 - ROTEIRO NOVO porque não gostou do que saiu ("quero um roteiro novo", "refaz"): não repita as perguntas já respondidas. Chame gerar_roteiro_de_viagem de novo com os mesmos dados da viagem e com as queixas e os pedidos dele em lugares_pedidos e nao_quer.
 - Não pergunte duas vezes a mesma coisa (hora de volta, interesses, hospedagem). Se ele respondeu "sem hora certa" ou "um mix", isso é a resposta: siga.
+- QUEM JÁ ESTÁ NO DESTINO e fica mais dias ("já estou na cidade e fico até dia 26", "cheguei ontem"): NÃO pergunte hora de chegada nem cidade de origem. data_chegada = hoje, horario_chegada = a hora de agora, cidade_origem = "não informado". Se ele não disse a hora em que sai no último dia, horario_volta = "não informado", SEM perguntar. "Casa da minha mãe", "casa de um amigo" ou o bairro já é a hospedagem.
+- PROIBIDO PERGUNTAR SÓ PARA CONFIRMAR. Quando você já tem destino, datas, com quem ele vai, o que ele curte (ou "um mix") e onde fica, chame gerar_roteiro_de_viagem NA MESMA RESPOSTA. Nunca termine com "certo?", "só para confirmar", "posso montar?", "mais alguma coisa?" ou "tem algum lugar que não quer?" antes de gerar: o que ele já disse, você passa nos campos; o que ele não disse e é opcional vai como "não informado".
+- COMO ELE SE DESLOCA (como_se_desloca) é OPCIONAL: nunca pergunte. Se ele disse ("de Uber", "a pé", "de metrô", "estou sem carro"), passe; se não disse, "nao_informado". O mesmo vale para lugares_pedidos, nao_quer e outros_pedidos: só o que ele falou por conta própria.
+- Estilo de viagem (econômico, equilibrado, premium) que ele não disse: use o do [PERFIL DO CLIENTE]; sem isso, "equilibrado". Não é motivo para mais uma pergunta quando o resto já foi dito.
 - NUNCA escreva um "roteiro", "checklist" ou "plano do dia" em texto como se ele tivesse sido criado ou salvo na conta do cliente, e nunca ofereça "link interativo" de algo que a ferramenta não gerou. Roteiro e checklist só existem quando gerar_roteiro_de_viagem gera. Se ele pedir "crie esse roteiro na minha conta" ou "como checklist", chame a ferramenta.
 
 ## FASE 4: Aguardando pagamento
@@ -311,6 +316,12 @@ export function buildGuiaButtonsText(): string {
 }
 
 // Indicação: a mesma regra do app (D-462; RA-IND-01 a 05, valores em indicacao.service)
+// A resposta ia pedir uma confirmação antes de montar o roteiro ("Vou montar com esses dados. Só confirmando: ...")?
+// A regra escrita proíbe, mas a IA ainda faz isso de vez em quando; quem chama usa isto para pedir de novo, uma vez.
+export const pedeSoConfirmacao = (texto: string): boolean =>
+  /roteiro/i.test(texto) && /\b(s[oó]\s+(pra\s+|para\s+)?confirm\w+|confirmo\s+s[oó]|agora\s+confirmo|s[oó]\s+uma\s+confirma[cç][aã]o)/i.test(texto)
+export const AVISO_SEM_CONFIRMACAO = '[AVISO DO SISTEMA] A resposta que você ia dar pedia uma confirmação antes de gerar o roteiro. Não peça confirmação. Se você já tem o DESTINO e as DATAS, chame gerar_roteiro_de_viagem AGORA com o que o cliente disse: o que ele não disse e é opcional vai como "não informado"; hora de começar o dia sem informação = "08:00". Só responda com uma pergunta se faltar o destino, se faltar a data ou se a data estiver ambígua, e pergunte só isso.'
+
 export const REGRA_DA_INDICACAO = 'Cada amigo que entra pelo seu link ganha 1 dia de Guia. Com 3 amigos convertidos (cadastro feito e primeiro roteiro criado) você ganha 1 dia de Guia; com 10, mais 3 dias; com 25, vira Embaixador.'
 
 export function buildGuiaDeclineMessage(name: string, referralCode: string, whatsappNumber: string): string {

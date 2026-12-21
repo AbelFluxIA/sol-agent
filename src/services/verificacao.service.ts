@@ -13,12 +13,13 @@ import { config } from '../config'
 import { log } from '../logger'
 import { placeId, fotosLigadas } from './fotos-lugar.service'
 import { perguntarAoGemini } from './gemini'
-import { lerParadas, ehLogistica, ehGenerico, minutos, duracaoMin, trajetoMin, ajustarHorarios, acertarCabecalho, type Parada } from './roteiro-texto'
+import { lerParadas, ehLogistica, ehGenerico, minutos, duracaoMin, trajetoMin, ajustarHorarios, acertarCabecalho, chaveDeNome, tirarRefeicoesSeguidas, type Parada } from './roteiro-texto'
 
 const API = 'https://places.googleapis.com/v1'
 type Estado = 'ok' | 'nao-encontrado' | 'fechado' | 'fechado-no-horario' | 'mal-avaliado' | 'sem-dados' | 'generico' | 'repetido' | 'caro' | 'imperdivel' | 'longe' | 'interesse'
 interface Ponto { lat: number; lng: number }
-export interface Conferencia { parada: Parada; estado: Estado; ponto: Ponto | null; motivo?: string }
+// comida / refeicao: o que o mapa diz do tipo do lugar (restaurante é refeição; café, bar e sorveteria são só comida)
+export interface Conferencia { parada: Parada; estado: Estado; ponto: Ponto | null; motivo?: string; comida?: boolean; refeicao?: boolean }
 
 // Teto de consultas por dia (cada Place Details com horário e nota é cobrado)
 let diaConta = ''
@@ -49,9 +50,9 @@ export function abertoEm(periodos: Periodo[] | undefined, diaSemana: number, min
   return false
 }
 
-export interface DadosDoLugar { id: string; estado?: string; ponto: Ponto | null; periodos?: Periodo[]; periodosDaSemana?: Periodo[]; abertoAgora?: boolean; horarios?: string[]; nota?: number; avaliacoes?: number; mapsUrl?: string; preco?: string }
+export interface DadosDoLugar { id: string; estado?: string; ponto: Ponto | null; periodos?: Periodo[]; periodosDaSemana?: Periodo[]; abertoAgora?: boolean; horarios?: string[]; nota?: number; avaliacoes?: number; mapsUrl?: string; preco?: string; tipos?: string[] }
 // Lê o lugar no Google. Dados de uso imediato: NÃO gravar (regra do Google).
-export async function lerLugar(texto: string, perto: Ponto | null, campos = 'id,businessStatus,location,regularOpeningHours.periods,rating,userRatingCount,priceLevel'): Promise<DadosDoLugar | null> {
+export async function lerLugar(texto: string, perto: Ponto | null, campos = 'id,businessStatus,location,regularOpeningHours.periods,rating,userRatingCount,priceLevel,primaryType,types'): Promise<DadosDoLugar | null> {
   const id = await placeId(texto, perto)
   if (!id) return null
   const { data } = await axios.get(`${API}/places/${encodeURIComponent(id)}`, { headers: { 'X-Goog-Api-Key': config.googlePlaces.apiKey, 'X-Goog-FieldMask': campos }, params: { languageCode: 'pt-BR' }, timeout: 10000 })
@@ -67,6 +68,7 @@ export async function lerLugar(texto: string, perto: Ponto | null, campos = 'id,
     avaliacoes: data?.userRatingCount,
     mapsUrl: data?.googleMapsUri,
     preco: data?.priceLevel, // PRICE_LEVEL_INEXPENSIVE | MODERATE | EXPENSIVE | VERY_EXPENSIVE
+    tipos: Array.isArray(data?.types) ? [...new Set([data?.primaryType, ...data.types].filter((x: unknown): x is string => typeof x === 'string'))] : undefined,
   }
 }
 
@@ -89,6 +91,16 @@ async function lerLugarRecente(consulta: string, centro: Ponto | null): Promise<
   if (recentes.size > 400) for (const [k, v] of recentes) if (agora - v.em > 180_000) recentes.delete(k)
   recentes.set(consulta, { em: agora, lugar })
   return lugar
+}
+// Pelo tipo do lugar no mapa: restaurante (refeição de verdade) e comida em geral (café, bar, padaria, sorveteria).
+// "FEBO Ferdinand Bolstraat" às 12:30 é almoço, mesmo sem "restaurante" no nome (20/12: o dia ganhou um segundo almoço).
+const NAO_E_REFEICAO = new Set(['bar', 'pub', 'wine_bar', 'cocktail_bar', 'night_club', 'live_music_venue', 'event_venue', 'cafe', 'coffee_shop', 'bakery', 'ice_cream_shop', 'dessert_shop', 'market'])
+const ehRestauranteNoMapa = (tipos?: string[]) => !!tipos?.some(x => x === 'restaurant' || x.endsWith('_restaurant') || x === 'meal_takeaway' || x === 'food_court') && !tipos.some(x => NAO_E_REFEICAO.has(x))
+const ehComidaNoMapa = (tipos?: string[]) => ehRestauranteNoMapa(tipos) || !!tipos?.some(x => x === 'food' || x === 'cafe' || x === 'coffee_shop' || x === 'bar' || x === 'pub' || x === 'bakery')
+const medianaDosPontos = (pontos: Ponto[]): Ponto | null => {
+  if (!pontos.length) return null
+  const meio = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)]
+  return { lat: meio(pontos.map(p => p.lat)), lng: meio(pontos.map(p => p.lng)) }
 }
 const chaveDoLugar = (nome: string) => nome.replace(/\*/g, '').replace(/^(almo[cç]o|jantar|caf[eé]( da manh[aã])?|lanche)\s+(n[oa]s?|em)\s+/i, '').replace(/\s*\(.*?\)\s*/g, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
@@ -135,7 +147,7 @@ export function caroParaEconomico(nome: string, bloco: string[], preco?: string)
   return max !== null && max > 60
 }
 
-async function conferir(texto: string, destino: string, datas: string[], centro: Ponto | null, soDia?: number, economico = false): Promise<Conferencia[]> {
+async function conferir(texto: string, destino: string, datas: string[], centro: Ponto | null, soDia?: number, economico = false, extra: { base?: Ponto | null; pedidos?: string[] } = {}): Promise<Conferencia[]> {
   const { paradas, linhas } = lerParadas(texto)
   const alvo = paradas.filter(p => !ehLogistica(p.nome) && (soDia === undefined || p.dia === soDia)).slice(0, 24)
   const saida: Conferencia[] = []
@@ -166,7 +178,7 @@ async function conferir(texto: string, destino: string, datas: string[], centro:
         const dataDaParada = datas[Math.min(p.dia, datas.length - 1)]
         if ((estado === 'ok' || estado === 'sem-dados') && dataDaParada && fechadoNoDiaEscrito(linhas.slice(p.inicio, p.fim), new Date(`${dataDaParada}T12:00:00Z`).getUTCDay())) estado = 'fechado-no-horario'
         if (economico && (estado === 'ok' || estado === 'sem-dados') && caroParaEconomico(p.nome, linhas.slice(p.inicio, p.fim), l.preco)) estado = 'caro'
-        saida.push({ parada: p, estado, ponto: l.ponto })
+        saida.push({ parada: p, estado, ponto: l.ponto, comida: ehComidaNoMapa(l.tipos), refeicao: ehRestauranteNoMapa(l.tipos) })
       } catch (err) {
         saida.push({ parada: p, estado: 'sem-dados', ponto: null })
       }
@@ -180,13 +192,35 @@ async function conferir(texto: string, destino: string, datas: string[], centro:
   }
   // Zigue-zague: restaurante longe (mais de 6 km) da parada anterior E da próxima, que ficam mais perto uma da
   // outra do que dele. Restaurante se troca por outro perto sem perda; atração longe pode ser de propósito.
+  // Lugar que a pessoa pediu pelo nome nunca é trocado por estar longe
+  const pedidas = (extra.pedidos ?? []).map(chaveDeNome).filter(x => x.length >= 4)
+  const foiPedida = (c: Conferencia) => { const n = chaveDeNome(c.parada.nome); return pedidas.some(g => n.includes(g) || g.includes(n)) }
+  const ehDeComer = (c: Conferencia) => EH_COMIDA.test(c.parada.nome) || !!c.comida
   for (let i = 1; i < saida.length - 1; i++) {
     const a = saida[i - 1], b = saida[i], c = saida[i + 1]
-    if (b.estado !== 'ok' || !EH_COMIDA.test(b.parada.nome) || a.parada.dia !== b.parada.dia || c.parada.dia !== b.parada.dia || !a.ponto || !b.ponto || !c.ponto) continue
+    if (b.estado !== 'ok' || !ehDeComer(b) || foiPedida(b) || a.parada.dia !== b.parada.dia || c.parada.dia !== b.parada.dia || !a.ponto || !b.ponto || !c.ponto) continue
     const ab = distanciaKm(a.ponto, b.ponto), bc = distanciaKm(b.ponto, c.ponto), ac = distanciaKm(a.ponto, c.ponto)
     if (ab > 6 && bc > 6 && ac < Math.min(ab, bc)) {
       b.estado = 'longe'
       b.motivo = `este restaurante obriga a um vai e volta: fica a ${ab.toFixed(0)} km da parada anterior ("${a.parada.nome.replace(/\*/g, '')}") e a ${bc.toFixed(0)} km da próxima ("${c.parada.nome.replace(/\*/g, '')}"), que estão a ${ac.toFixed(0)} km uma da outra. Escolha um restaurante bom a até 2 km da parada anterior, ou no caminho entre as duas`
+    }
+  }
+  // Lugar de comer isolado, na ponta do dia (primeira ou última parada): a mais de 6 km de TODAS as outras paradas
+  // do roteiro e da hospedagem. No teste de 21/12 o jantar saiu a 10 km de tudo. Jantar perto do hotel depois de um
+  // passeio longe não entra aqui (fica perto da hospedagem ou das paradas dos outros dias).
+  const comPonto = saida.filter(c => c.ponto)
+  for (const b of saida) {
+    if (b.estado !== 'ok' || !b.ponto || !ehDeComer(b) || foiPedida(b)) continue
+    const doDia = saida.filter(x => x.parada.dia === b.parada.dia)
+    const pos = doDia.indexOf(b)
+    if (doDia.length < 3 || (pos !== 0 && pos !== doDia.length - 1) || comPonto.length < 4) continue
+    const vizinha = pos === 0 ? doDia[1] : doDia[pos - 1]
+    if (!vizinha.ponto) continue
+    const maisPerto = Math.min(...comPonto.filter(x => x !== b).map(x => distanciaKm(x.ponto!, b.ponto!)))
+    const daBase = extra.base ? distanciaKm(extra.base, b.ponto) : Infinity
+    if (maisPerto > 6 && daBase > 6) {
+      b.estado = 'longe'
+      b.motivo = `este lugar fica isolado: a ${maisPerto.toFixed(0)} km da parada mais próxima do roteiro${extra.base ? ` e a ${daBase.toFixed(0)} km da hospedagem` : ''}. Escolha um lugar bom do mesmo tipo a até 2 km de "${vizinha.parada.nome.replace(/\*/g, '')}"${extra.base && pos !== 0 ? ' ou perto da hospedagem da pessoa' : ''}`
     }
   }
   return saida
@@ -524,7 +558,7 @@ export interface ResultadoConferencia { texto: string; paradas: number; ok: numb
 // que acaba antes da noite sem jantar (menos o último, que tem a volta). Acontece quando a IA planeja
 // pouco ou quando uma parada fechada é retirada. Pede à IA um lugar para cada vazio; quem entra aqui é
 // conferido no Google Maps logo depois, e o que reprovar sai de novo.
-async function preencherVazios(texto: string, o: { destino: string; datas: string[]; perfil: string; phone?: string; itineraryId?: string; saidaMin?: number | null; chegadaMin?: number | null }, evitar: string[] = []): Promise<{ texto: string; novas: string[] }> {
+async function preencherVazios(texto: string, o: { destino: string; datas: string[]; perfil: string; phone?: string; itineraryId?: string; saidaMin?: number | null; chegadaMin?: number | null }, evitar: string[] = [], comidaNoMapa: Set<string> = new Set()): Promise<{ texto: string; novas: string[] }> {
   const { linhas, paradas, dias } = lerParadas(texto)
   interface Vazio { depoisDe: Parada; antesDe: Parada | null; hora: number; ate: number | null; jantar: boolean; almoco?: boolean; antesDaPrimeira?: boolean }
   const vazios: Vazio[] = []
@@ -549,7 +583,7 @@ async function preencherVazios(texto: string, o: { destino: string; datas: strin
       if (livre >= 120 && f >= 8 * 60 && f <= 16 * 60 + 30) vazios.push({ depoisDe: doDia[i], antesDe: doDia[i + 1], hora: quinze(f + 20), ate: prox - 30, jantar: false })
     }
     // Dia sem almoço (nenhuma parada de comida entre 10h30 e 14h45) com espaço de pelo menos 1 hora na hora do almoço
-    const ehComida = (p: Parada) => /restaurante|almo[cç]o|churrasc|bistr|pizzar|cantina|lanchonete|padaria|buffet|comedoria|\bbar\b|boteco|caf[eé]|mercado|gastron|cozinha|grill|burger|hamb[uú]rg|tapioc|peixaria|galeto|food|emp[oó]rio|quiosque|barraca/i.test(p.nome) || /almo[cç]/i.test(linhas.slice(p.inicio, p.fim).join(' '))
+    const ehComida = (p: Parada) => /restaurante|almo[cç]o|churrasc|bistr|pizzar|cantina|lanchonete|padaria|buffet|comedoria|\bbar\b|boteco|caf[eé]|mercado|gastron|cozinha|grill|burger|hamb[uú]rg|tapioc|peixaria|galeto|food|emp[oó]rio|quiosque|barraca/i.test(p.nome) || /almo[cç]/i.test(linhas.slice(p.inicio, p.fim).join(' ')) || comidaNoMapa.has(chaveDeNome(p.nome))
     if (!doDia.some(p => { const m = minutos(p.hora) ?? -1; return m >= 10 * 60 + 30 && m <= 14 * 60 + 45 && ehComida(p) })) {
       for (let i = 0; i < doDia.length - 1; i++) {
         const fa = fimDe(doDia[i]), prox = minutos(doDia[i + 1].hora)
@@ -634,15 +668,24 @@ Sem comentários antes ou depois.`
 // Nunca derruba a geração: se o Google falhar, devolve o texto como veio.
 // soDia: confere só as paradas de um dia (usado depois de trocar uma atividade).
 // partida: posição do celular na hora do pedido; hospedagem: nome do hotel ou bairro (achado no mapa aqui).
-export async function conferirRoteiro(texto: string, o: { destino: string; datas: string[]; centro: Ponto | null; perfil: string; phone?: string; itineraryId?: string; soDia?: number; partida?: Ponto | null; hospedagem?: string | null; chegadaMin?: number | null; saidaMin?: number | null; modoDeAndar?: ModoDeAndar }): Promise<ResultadoConferencia> {
+export async function conferirRoteiro(texto: string, o: { destino: string; datas: string[]; centro: Ponto | null; perfil: string; phone?: string; itineraryId?: string; soDia?: number; partida?: Ponto | null; hospedagem?: string | null; chegadaMin?: number | null; saidaMin?: number | null; modoDeAndar?: ModoDeAndar; pedidos?: string[] }): Promise<ResultadoConferencia> {
   const vazio = { texto, paradas: 0, ok: 0, trocadas: 0, semConferir: 0, consultas: 0 }
   // No modo de teste de carga o Google é simulado: não há o que conferir
   if (!fotosLigadas() || process.env.ROTEIRO_SEM_CONFERENCIA === 'true' || process.env.MODO_CARGA === '1') return vazio
   const antes = consultasHoje
   try {
     const economico = /or[cç]amento econ[oô]mic/i.test(o.perfil)
-    let conf = await conferir(texto, o.destino, o.datas, o.centro, o.soDia, economico)
+    // A hospedagem (procurada no mapa) é de onde a pessoa sai em cada dia e a referência do que é "longe"
+    const extra: { base: Ponto | null; pedidos: string[] } = { base: null, pedidos: o.pedidos ?? [] }
+    if (o.hospedagem && o.hospedagem !== 'não informado' && podeConsultar()) {
+      const h = await lerLugar(`${o.hospedagem}, ${o.destino}`, o.centro, 'id,location').catch(() => null)
+      if (h?.ponto && (!o.centro || distanciaKm(o.centro, h.ponto) < 80)) extra.base = h.ponto
+    }
+    const conferirAqui = (txt: string, dia: number | undefined = o.soDia) => conferir(txt, o.destino, o.datas, o.centro, dia, economico, extra)
+    let conf = await conferirAqui(texto)
     if (!conf.length) return vazio
+    // Sem o centro do destino para comparar: hospedagem a mais de 80 km das paradas é outro lugar de nome parecido
+    if (extra.base && !o.centro) { const meio = medianaDosPontos(conf.filter(c => c.ponto).map(c => c.ponto!)); if (meio && distanciaKm(meio, extra.base) > 80) extra.base = null }
     const ruins = conf.filter(c => c.estado !== 'ok' && c.estado !== 'sem-dados')
     let trocadas = 0
     let atual = texto
@@ -653,7 +696,7 @@ export async function conferirRoteiro(texto: string, o: { destino: string; datas
         const reparado = await reparar(atual, pendentes, o.destino, o.perfil, o.datas, o.phone, o.itineraryId)
         if (reparado === atual) break
         atual = ajustarHorarios(reparado, o.chegadaMin ?? null).texto
-        const depois = await conferir(atual, o.destino, o.datas, o.centro, o.soDia, economico)
+        const depois = await conferirAqui(atual)
         trocadas += pendentes.filter(r => !depois.some(d => d.parada.nome === r.parada.nome && d.parada.dia === r.parada.dia)).length
         conf = depois
         pendentes = conf.filter(c => c.estado !== 'ok' && c.estado !== 'sem-dados')
@@ -666,8 +709,11 @@ export async function conferirRoteiro(texto: string, o: { destino: string; datas
     // horário escrito) sai do roteiro, desde que o dia não fique vazio: melhor um buraco do que mandar a
     // pessoa a um lugar fechado (o encaixe de horário vazio, logo abaixo, tenta repor).
     {
-      const fechadas = conf.filter(c => c.estado === 'fechado' || c.estado === 'fechado-no-horario')
-      const tirar = fechadas.filter(c => conf.filter(x => x.parada.dia === c.parada.dia && x.estado !== 'fechado' && x.estado !== 'fechado-no-horario').length >= 1)
+      // O mesmo vale para o lugar de comer que continua LONGE de tudo depois das duas trocas (roteiro inteiro): sai,
+      // e o encaixe logo abaixo põe um almoço ou jantar perto de onde a pessoa está.
+      const sai = (c: Conferencia) => c.estado === 'fechado' || c.estado === 'fechado-no-horario' || (c.estado === 'longe' && o.soDia === undefined)
+      const fechadas = conf.filter(sai)
+      const tirar = fechadas.filter(c => conf.filter(x => x.parada.dia === c.parada.dia && !sai(x)).length >= 1)
       if (tirar.length) {
         const ls = lerParadas(atual).linhas
         for (const c of [...tirar].sort((a, b) => b.parada.inicio - a.parada.inicio)) {
@@ -675,20 +721,30 @@ export async function conferirRoteiro(texto: string, o: { destino: string; datas
           ls.splice(c.parada.inicio, ate - c.parada.inicio)
         }
         atual = ls.join('\n')
-        log.info('paradas fechadas tiradas do roteiro', { phone: o.phone, step: 'verificacao', data: { tiradas: tirar.map(c => `${c.parada.nome.replace(/\*/g, '')} (${c.parada.hora})`) } })
-        conf = await conferir(atual, o.destino, o.datas, o.centro, o.soDia, economico)
+        log.info('paradas fechadas ou longe de tudo tiradas do roteiro', { phone: o.phone, step: 'verificacao', data: { tiradas: tirar.map(c => `${c.parada.nome.replace(/\*/g, '')} (${c.parada.hora}): ${c.estado}`) } })
+        conf = await conferirAqui(atual)
       }
     }
+    // Duas refeições seguidas no mesmo horário de comer (dois almoços em 20/12): uma sai. Roda antes e depois do
+    // encaixe dos horários vazios; o mapa diz o que é restaurante mesmo quando o nome não diz.
+    const tirarRefeicaoRepetida = async () => {
+      const r = tirarRefeicoesSeguidas(atual, o.pedidos ?? [], conf.filter(c => c.refeicao).map(c => c.parada.nome))
+      if (!r.tiradas.length) return
+      atual = r.texto
+      log.info('refeições seguidas: uma saiu do roteiro', { phone: o.phone, step: 'verificacao', data: { tiradas: r.tiradas } })
+      conf = await conferirAqui(atual)
+    }
+    await tirarRefeicaoRepetida()
     // Horários vazios (só no roteiro inteiro; depois de trocar uma atividade não mexe no resto do dia).
     // Duas tentativas: a parada nova que reprovar na conferência sai e a IA é avisada para não repetir.
     if (o.soDia === undefined) {
       const evitar: string[] = []
       for (let tentativa = 1; tentativa <= 2; tentativa++) {
         try {
-          const cheio = await preencherVazios(atual, o, evitar)
+          const cheio = await preencherVazios(atual, o, evitar, new Set(conf.filter(c => c.comida).map(c => chaveDeNome(c.parada.nome))))
           if (!cheio.novas.length) break
           let textoCheio = ajustarHorarios(cheio.texto, o.chegadaMin ?? null).texto
-          let confCheio = await conferir(textoCheio, o.destino, o.datas, o.centro, undefined, economico)
+          let confCheio = await conferirAqui(textoCheio, undefined)
           const reprovadas = confCheio.filter(c => cheio.novas.includes(c.parada.nome) && c.estado !== 'ok' && c.estado !== 'sem-dados')
           if (reprovadas.length) {
             const ls = lerParadas(textoCheio).linhas
@@ -699,7 +755,7 @@ export async function conferirRoteiro(texto: string, o: { destino: string; datas
             textoCheio = ls.join('\n')
             evitar.push(...reprovadas.map(c => c.parada.nome.replace(/\*/g, '')))
             log.info('paradas de encaixe reprovadas e retiradas', { phone: o.phone, step: 'verificacao', data: { tentativa, retiradas: reprovadas.map(c => `${c.parada.nome.replace(/\*/g, '')}: ${c.estado}`) } })
-            confCheio = await conferir(textoCheio, o.destino, o.datas, o.centro, undefined, economico)
+            confCheio = await conferirAqui(textoCheio, undefined)
           }
           atual = textoCheio
           conf = confCheio
@@ -710,12 +766,9 @@ export async function conferirRoteiro(texto: string, o: { destino: string; datas
         }
       }
     }
-    // De onde a pessoa sai em cada dia: a hospedagem (procurada no mapa) ou a posição do celular
-    let saida: { ponto: Ponto; rotulo: string } | null = null
-    if (o.hospedagem && o.hospedagem !== 'não informado' && podeConsultar()) {
-      const h = await lerLugar(`${o.hospedagem}, ${o.destino}`, o.centro, 'id,location').catch(() => null)
-      if (h?.ponto && (!o.centro || distanciaKm(o.centro, h.ponto) < 80)) saida = { ponto: h.ponto, rotulo: 'da sua hospedagem' }
-    }
+    if (o.soDia === undefined) await tirarRefeicaoRepetida()
+    // De onde a pessoa sai em cada dia: a hospedagem (achada no mapa lá em cima) ou a posição do celular
+    let saida: { ponto: Ponto; rotulo: string } | null = extra.base ? { ponto: extra.base, rotulo: 'da sua hospedagem' } : null
     // Posição do celular: só se a pessoa já está no destino (até 80 km do centro)
     if (!saida && o.partida && o.centro && distanciaKm(o.centro, o.partida) <= 80) saida = { ponto: o.partida, rotulo: 'de onde você está' }
     const final = anotar(atual, conf, saida, o.destino, o.modoDeAndar)

@@ -413,7 +413,7 @@ export function nomeDoLugarNaLinha(linha: string): string | null {
 
 // ─── Reparos de 21/12 (conversas reais de 16 a 20/12) ───────────────────────────────────────────
 
-const chaveDeNome = (s: string) => s.replace(/\*/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+export const chaveDeNome = (s: string) => s.replace(/\*/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
 const tirarBlocos = (linhas: string[], fora: Parada[]): string[] => {
   const novo = [...linhas]
   for (const p of [...fora].sort((a, b) => b.inicio - a.inicio)) {
@@ -550,4 +550,48 @@ export function pedidosQueFaltam(texto: string, lugares: string[]): string[] {
     const naDescricao = blocos.some(b => b.includes(chave) || colado(b).includes(colado(chave)))
     return !noNome && !naDescricao
   })
+}
+
+// Duas refeições seguidas no mesmo horário de comer ("FEBO às 12:30" e outro restaurante às 13:30, em 20/12): a segunda
+// sai. Refeição = período Almoço/Jantar, nome de restaurante ou lugar que o mapa diz ser restaurante (`restaurantes`,
+// vindos da conferência). Café, bar, sorveteria e mercado não contam: sobremesa ou um bar depois do jantar ficam.
+// Lugar pedido pela pessoa e parada com ingresso nunca saem; o dia fica com pelo menos 2 paradas.
+const NOME_DE_REFEICAO = /restaurant|ristorante|churrasc|pizzar|cantina|lanchonete|hamb[uú]rg|burger|sushi|buffet|rod[ií]zio|trattoria|osteria|brasserie|bisz?tr|steak|parrilla|peixaria|self[- ]?service|galeto|comedoria|\bgrill\b/i
+const NOME_DE_BAR_OU_DOCE = /\bbar\b|\bpub\b|boteco|cervejaria|choperia|sorvet|gelat|doceria|confeitaria|caf[eé]\b|cafeteria|padaria|m[uú]sica ao vivo|show\b/i
+export function tirarRefeicoesSeguidas(texto: string, protegidas: string[] = [], restaurantes: string[] = []): { texto: string; tiradas: string[] } {
+  const noMapa = new Set(restaurantes.map(chaveDeNome))
+  const guardadas = protegidas.map(chaveDeNome).filter(x => x.length >= 4)
+  const tiradas: string[] = []
+  let atual = texto
+  for (let volta = 0; volta < 6; volta++) {
+    const { linhas, paradas } = lerParadas(atual)
+    const ehRefeicao = (p: Parada) => {
+      const nome = limpa(p.nome)
+      if (ehLogistica(nome)) return false
+      if (/^(almo|jantar)/i.test(p.periodo) || /^(almo[cç]o|jantar)\b/i.test(nome)) return true
+      if (NOME_DE_BAR_OU_DOCE.test(nome)) return false
+      return NOME_DE_REFEICAO.test(nome) || noMapa.has(chaveDeNome(nome))
+    }
+    const pedida = (p: Parada) => { const n = chaveDeNome(p.nome); return guardadas.some(g => n.includes(g) || g.includes(n)) }
+    const comIngresso = (p: Parada) => linhas.slice(p.inicio, p.fim).some(l => /^\s*🎫/.test(l))
+    let alvo: Parada | null = null
+    for (let i = 0; i < paradas.length - 1 && !alvo; i++) {
+      const p = paradas[i], q = paradas[i + 1]
+      if (q.dia !== p.dia) continue
+      const a = minutos(p.hora), b = minutos(q.hora)
+      if (a === null || b === null || b < a) continue
+      // Mesmo horário de comer: menos de 2 h entre os dois começos, ou até 2h30 quando a segunda começa logo depois
+      // de a primeira acabar ("almoço 12:30, ~1h30" e outro restaurante às 14:30)
+      const fimDaPrimeira = a + (duracaoMin(linhas.slice(p.inicio, p.fim)) ?? 60)
+      if (!(b - a < 120 || (b - a <= 150 && b - fimDaPrimeira <= 45))) continue
+      if (!ehRefeicao(p) || !ehRefeicao(q) || comIngresso(p) || comIngresso(q)) continue
+      if (pedida(p) && pedida(q)) continue
+      if (paradas.filter(x => x.dia === p.dia && !ehLogistica(x.nome)).length <= 2) continue
+      alvo = pedida(q) ? p : q
+    }
+    if (!alvo) break
+    tiradas.push(`${alvo.nome.replace(/\*/g, '')} (${alvo.hora})`)
+    atual = tirarBlocos(linhas, [alvo]).join('\n')
+  }
+  return { texto: atual, tiradas }
 }

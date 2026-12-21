@@ -65,6 +65,71 @@ export function emLugar(nome: string): string {
   return `${ARTIGO[uf] ?? 'em'} ${nome}`
 }
 
+// Nomes de país como o mapa escreve (português de Portugal) e como se escreve aqui
+const PAIS_AQUI: Record<string, string> = { EUA: 'Estados Unidos', 'República Checa': 'República Tcheca', 'Chéquia': 'República Tcheca', 'Polónia': 'Polônia', 'Roménia': 'Romênia', 'Estónia': 'Estônia', 'Letónia': 'Letônia', 'Eslovénia': 'Eslovênia', 'Arménia': 'Armênia', 'Quénia': 'Quênia', 'Irão': 'Irã', 'Vietname': 'Vietnã', 'Singapura': 'Cingapura', 'Mónaco': 'Mônaco' }
+const OUTROS_NOMES: Record<string, string[]> = { EUA: ['estados unidos', 'usa', 'eua', 'estados unidos da america'], 'Países Baixos': ['holanda'], 'Reino Unido': ['inglaterra', 'uk', 'gra-bretanha', 'escocia'] }
+const paisAqui = (pais: string) => PAIS_AQUI[pais] ?? pais
+const mesmoPais = (doMapa: string, escrito: string) => {
+  const e = semAcento(escrito)
+  return semAcento(doMapa) === e || semAcento(paisAqui(doMapa)) === e || (OUTROS_NOMES[doMapa] ?? []).includes(e)
+}
+
+// Nome do destino do jeito que fica gravado e aparece para a pessoa: "Cidade - UF" no Brasil, "Cidade - País" fora.
+// A conversa às vezes inventa o complemento ("Amsterdã - NH", com a sigla da província; "Paraíba - PE", com um
+// povoado de mesmo nome; "Bratislava -"). Aqui só se conserta o que está claramente errado e só se completa
+// cidade grande e sem homônimo de peso; na dúvida o nome fica como veio. Falha do mapa nunca barra o pedido.
+const rotulosJaVistos = new Map<string, string>()
+export async function rotuloDoDestino(destino: string): Promise<string> {
+  const texto = destino.replace(/\s+/g, ' ').replace(/\s*[-–,]\s*$/, '').trim()
+  if (!texto) return destino
+  const visto = rotulosJaVistos.get(texto)
+  if (visto) return visto
+  const guardar = (r: string) => { if (rotulosJaVistos.size > 500) rotulosJaVistos.clear(); rotulosJaVistos.set(texto, r); return r }
+  const m = texto.match(/^(.+?)(?:\s+[-–]\s*|\s*,\s*)([^-–,]+)$/)
+  const cidade = (m ? m[1] : texto).trim()
+  const sufixo = (m ? m[2] : '').trim()
+  const uf = siglaDeEstado(sufixo)
+  const estado = estadoComoDestino(cidade)
+  // O destino é o estado: complemento que não é o próprio estado nem "Brasil" está errado ("Paraíba - PE")
+  if (estado && sufixo) {
+    if (uf === estado || /^bra[sz]il$/i.test(sufixo)) return guardar(uf ? `${cidade} - ${uf}` : texto)
+    // Existe cidade de verdade com nome de estado em outro estado (Tocantins - MG, Paraná - RN): essa fica
+    if (uf) {
+      try {
+        const { data } = await axios.get('https://geocoding-api.open-meteo.com/v1/search', { params: { name: cidade, count: 10, language: 'pt', format: 'json', countryCode: 'BR' }, timeout: 6000 })
+        const existe = (data?.results ?? []).some((r: any) => semAcento(String(r.admin1 ?? '')) === semAcento(ESTADOS[uf]) && semAcento(String(r.name ?? '')) === semAcento(cidade) && Number(r.population ?? 0) >= 1000)
+        return guardar(existe ? `${cidade} - ${uf}` : nomeDoEstado(estado))
+      } catch { return texto }
+    }
+    return guardar(nomeDoEstado(estado))
+  }
+  if (uf) return guardar(`${cidade} - ${uf}`)
+  if (estado) return guardar(texto)
+  // Complemento por extenso ("Portugal", "Toscana"): fica como a pessoa disse
+  const ehSigla = /^[A-Za-z.]{2,4}$/.test(sufixo)
+  if (sufixo && !ehSigla && !/^bra[sz]il$/i.test(sufixo)) return guardar(`${cidade} - ${sufixo}`)
+  try {
+    const noBrasil = /^bra[sz]il$/i.test(sufixo)
+    const { data } = await axios.get('https://geocoding-api.open-meteo.com/v1/search', { params: { name: cidade, count: 10, language: 'pt', format: 'json', ...(noBrasil ? { countryCode: 'BR' } : {}) }, timeout: 6000 })
+    const lista: any[] = data?.results ?? []
+    const topo = lista[0]
+    if (!topo) return guardar(sufixo && !ehSigla ? texto : cidade)
+    const gente = Number(topo.population ?? 0)
+    const rival = lista.slice(1).some(r => Number(r.population ?? 0) >= gente * 0.15)
+    const mesmoNome = semAcento(String(topo.name ?? '')) === semAcento(cidade)
+    const complemento = topo.country_code === 'BR'
+      ? Object.keys(ESTADOS).find(u => semAcento(ESTADOS[u]) === semAcento(String(topo.admin1 ?? ''))) ?? ''
+      : paisAqui(String(topo.country ?? ''))
+    // Sigla que não é de estado brasileiro ("NH", "NY", "UK"): vale o país da cidade grande que o mapa achou
+    if (sufixo && ehSigla && !noBrasil) return guardar(complemento && topo.country_code !== 'BR' && gente >= 100_000 && (mesmoPais(String(topo.country ?? ''), sufixo) || !rival) ? `${cidade} - ${complemento}` : mesmoPais(String(topo.country ?? ''), sufixo) && complemento ? `${cidade} - ${complemento}` : cidade)
+    // Sem complemento (ou só "Brasil"): completa quando é cidade grande, com o nome igual e sem homônimo de peso
+    if (complemento && mesmoNome && !rival && (gente >= 100_000 || noBrasil)) return guardar(`${cidade} - ${complemento}`)
+    return guardar(sufixo ? texto : cidade)
+  } catch {
+    return sufixo && !ehSigla ? texto : sufixo && ehSigla ? cidade : texto
+  }
+}
+
 // Há muitas cidades com o mesmo nome (Bonito existe em MS, PE, BA, PA e na Itália). O que vem
 // depois do " - " decide: sigla de estado brasileiro ou nome do país. Sem isso a primeira da
 // lista era usada, e o roteiro de Bonito - MS saía com o clima e o mapa de Bonito, na Itália (14/11).
@@ -80,7 +145,7 @@ export async function geocodeDestination(destination: string): Promise<Coordinat
     const lista: any[] = data?.results ?? []
     const result = (uf
       ? lista.find(r => semAcento(String(r.admin1 ?? '')) === semAcento(ESTADOS[uf])) ?? lista.find(r => r.country_code === 'BR')
-      : sufixo ? lista.find(r => semAcento(String(r.country ?? '')) === semAcento(sufixo)) : null) ?? lista[0]
+      : sufixo ? lista.find(r => mesmoPais(String(r.country ?? ''), sufixo)) : null) ?? lista[0]
     if (!result) throw new Error(`Destino "${query}" não encontrado para geocodificação`)
     log.info('geocodificado', { step: 'geocode', data: { query, lat: result.latitude, lon: result.longitude } })
     return { lat: result.latitude, lon: result.longitude, fuso: typeof result.timezone === 'string' && result.timezone ? result.timezone : undefined }
