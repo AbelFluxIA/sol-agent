@@ -455,13 +455,20 @@ Sem comentários antes ou depois.`
 }
 
 // Tempo de deslocamento pela distância real entre duas paradas (estimativa nossa)
-function deslocamento(km: number): string {
-  if (km < 0.9) return `*~${Math.max(2, Math.round(km * 13) + 1)} min* a pé (${Math.max(50, Math.round(km * 20) * 50)} m)`
+// modo: como a pessoa disse que anda pela cidade. Quem pediu transporte público não lê "de carro" em toda parada
+// (20/12, Amsterdã). O tempo de transporte público é uma estimativa nossa (o de carro, mais a espera e a caminhada).
+type ModoDeAndar = 'transporte_publico' | 'a_pe' | 'carro' | 'app_ou_taxi' | null | undefined
+function deslocamento(km: number, modo?: ModoDeAndar): string {
+  const aPe = `*~${Math.max(2, Math.round(km * 13) + 1)} min* a pé (${km < 1 ? `${Math.max(50, Math.round(km * 20) * 50)} m` : `${km.toFixed(1).replace('.', ',')} km`})`
+  if (km < 0.9 || (modo === 'a_pe' && km <= 2.2) || (modo === 'transporte_publico' && km <= 1.3)) return aPe
   const min = Math.round((km / (km > 15 ? 45 : 24)) * 60 + 4)
-  return `*~${min} min* de carro (${km.toFixed(1).replace('.', ',')} km)`
+  const distancia = `(${km.toFixed(1).replace('.', ',')} km)`
+  if (modo === 'transporte_publico' || modo === 'a_pe') return `*~${Math.round(min * 1.6 + 6)} min* de transporte público ${distancia}`
+  if (modo === 'app_ou_taxi') return `*~${min} min* de carro de aplicativo ou táxi ${distancia}`
+  return `*~${min} min* de carro ${distancia}`
 }
 
-function anotar(texto: string, conf: Conferencia[], saida?: { ponto: Ponto; rotulo: string } | null, destinoDoRoteiro = ''): string {
+function anotar(texto: string, conf: Conferencia[], saida?: { ponto: Ponto; rotulo: string } | null, destinoDoRoteiro = '', modo?: ModoDeAndar): string {
   const { linhas } = lerParadas(texto)
   const porInicio = new Map(conf.map(c => [c.parada.inicio, c]))
   const novo: string[] = []
@@ -478,7 +485,7 @@ function anotar(texto: string, conf: Conferencia[], saida?: { ponto: Ponto; rotu
     // Deslocamento calculado: só quando as duas paradas foram achadas no mapa
     if (mesmoDia && anterior!.ponto && c.ponto) {
       const km = distanciaKm(anterior!.ponto, c.ponto)
-      const linha = `🚗 ${deslocamento(km)} de ${anterior!.parada.nome.replace(/\*/g, '')}`
+      const linha = `🚗 ${deslocamento(km, modo)} de ${anterior!.parada.nome.replace(/\*/g, '')}`
       const k = bloco.findIndex(l => l.trim().startsWith('🚗'))
       // Parque nacional, praia e orla têm o "ponto" do mapa no meio da área, longe da entrada: a conta
       // dava 69 km entre as Cataratas e o Parque das Aves, que ficam lado a lado. Quando a distância
@@ -489,7 +496,7 @@ function anotar(texto: string, conf: Conferencia[], saida?: { ponto: Ponto; rotu
       if (!desconfiar) { if (k >= 0) bloco[k] = linha; else bloco.splice(1, 0, linha) }
     } else if (!mesmoDia && saida && c.ponto && p.indice === 0) {
       // Primeira parada do dia: distância real desde a hospedagem ou a posição da pessoa
-      const linha = `🚗 ${deslocamento(distanciaKm(saida.ponto, c.ponto))} ${saida.rotulo}`
+      const linha = `🚗 ${deslocamento(distanciaKm(saida.ponto, c.ponto), modo)} ${saida.rotulo}`
       const k = bloco.findIndex(l => l.trim().startsWith('🚗'))
       if (k >= 0) bloco[k] = linha; else bloco.splice(1, 0, linha)
     }
@@ -627,7 +634,7 @@ Sem comentários antes ou depois.`
 // Nunca derruba a geração: se o Google falhar, devolve o texto como veio.
 // soDia: confere só as paradas de um dia (usado depois de trocar uma atividade).
 // partida: posição do celular na hora do pedido; hospedagem: nome do hotel ou bairro (achado no mapa aqui).
-export async function conferirRoteiro(texto: string, o: { destino: string; datas: string[]; centro: Ponto | null; perfil: string; phone?: string; itineraryId?: string; soDia?: number; partida?: Ponto | null; hospedagem?: string | null; chegadaMin?: number | null; saidaMin?: number | null }): Promise<ResultadoConferencia> {
+export async function conferirRoteiro(texto: string, o: { destino: string; datas: string[]; centro: Ponto | null; perfil: string; phone?: string; itineraryId?: string; soDia?: number; partida?: Ponto | null; hospedagem?: string | null; chegadaMin?: number | null; saidaMin?: number | null; modoDeAndar?: ModoDeAndar }): Promise<ResultadoConferencia> {
   const vazio = { texto, paradas: 0, ok: 0, trocadas: 0, semConferir: 0, consultas: 0 }
   // No modo de teste de carga o Google é simulado: não há o que conferir
   if (!fotosLigadas() || process.env.ROTEIRO_SEM_CONFERENCIA === 'true' || process.env.MODO_CARGA === '1') return vazio
@@ -711,7 +718,7 @@ export async function conferirRoteiro(texto: string, o: { destino: string; datas
     }
     // Posição do celular: só se a pessoa já está no destino (até 80 km do centro)
     if (!saida && o.partida && o.centro && distanciaKm(o.centro, o.partida) <= 80) saida = { ponto: o.partida, rotulo: 'de onde você está' }
-    const final = anotar(atual, conf, saida, o.destino)
+    const final = anotar(atual, conf, saida, o.destino, o.modoDeAndar)
     const r = { texto: final, paradas: conf.length, ok: conf.filter(c => c.estado === 'ok').length, trocadas, semConferir: conf.filter(c => c.estado !== 'ok').length, consultas: consultasHoje - antes }
     log.info('roteiro conferido no Google Maps', { phone: o.phone, step: 'verificacao', data: { ...r, texto: undefined, reprovadasAntes: ruins.map(x => `${x.parada.nome}: ${x.estado}`) } })
     return { ...r, reprovadas: ruins.map(x => `${x.parada.nome.replace(/\*/g, '')}: ${x.estado}`) }

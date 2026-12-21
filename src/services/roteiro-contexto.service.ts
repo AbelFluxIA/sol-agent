@@ -10,7 +10,10 @@ import { geocodeDestination } from './weather.service'
 import { log } from '../logger'
 
 export type Transporte = 'aviao' | 'carro' | 'onibus' | 'local'
-export interface ExtrasDoPedido { transporte?: Transporte; partida?: { lat: number; lng: number }; paradasDoModelo?: string[]; importadoDe?: string; em: number }
+// O que a pessoa pediu NA CONVERSA para este roteiro (21/12: pedidos como "sem shows" e "inclui a Casa de Anne Frank"
+// não chegavam a quem monta o roteiro, que saía igual duas vezes).
+export interface PedidosDaConversa { lugares: string[]; naoQuer?: string; deslocamento?: 'transporte_publico' | 'a_pe' | 'carro' | 'app_ou_taxi'; outros?: string }
+export interface ExtrasDoPedido { transporte?: Transporte; partida?: { lat: number; lng: number }; paradasDoModelo?: string[]; importadoDe?: string; pedidos?: PedidosDaConversa; em: number }
 
 // Extras do pedido feito pelo app (não cabem nas colunas da conversa). Em memória por 3 h:
 // se o bot reiniciar no meio, o roteiro sai sem o ponto de partida, mas sai.
@@ -27,6 +30,7 @@ export interface ContextoRoteiro {
   gostos: string[]
   lugaresDesejados: string[]
   importadoDe?: string | null     // V2 (IMP): de onde vieram os lugares importados ("blog.exemplo.com", "seu vídeo")
+  pedidos?: PedidosDaConversa | null // o que a pessoa pediu na conversa para este roteiro
   jaFeitos: string[]              // lugares do roteiro de viagens que já aconteceram no mesmo destino
   gostou: string[]
   naoGostou: string[]
@@ -65,6 +69,7 @@ export async function montarContexto(phone: string, destino: string, chegada: st
   const ctx: ContextoRoteiro = { partida: null, gostos: [], lugaresDesejados: [], jaFeitos: [], gostou: [], naoGostou: [], eventos: [] }
   const e = lerExtras(phone)
   ctx.importadoDe = e?.importadoDe ?? null
+  ctx.pedidos = e?.pedidos ?? null
   const tarefas: Promise<unknown>[] = []
   // A posição do celular só serve de ponto de partida se a pessoa já está no destino (até 80 km).
   // Quem pede o roteiro de casa, antes de viajar, está a milhares de km: nesse caso é ignorada.
@@ -73,7 +78,7 @@ export async function montarContexto(phone: string, destino: string, chegada: st
   if (e?.partida) {
     const centro = await geocodeDestination(destino).catch(() => null)
     partidaVale = !!centro && distanciaKm({ lat: centro.lat, lng: centro.lon }, e.partida) <= 80
-    if (!partidaVale) guardarExtras(phone, { transporte: e.transporte, paradasDoModelo: e.paradasDoModelo, importadoDe: e.importadoDe })
+    if (!partidaVale) guardarExtras(phone, { transporte: e.transporte, paradasDoModelo: e.paradasDoModelo, importadoDe: e.importadoDe, pedidos: e.pedidos })
   }
   if (e?.partida && partidaVale) tarefas.push(lugarDaPosicao(e.partida.lat, e.partida.lng).then(l => { ctx.partida = l ? `perto de ${l} (posição do celular: ${e.partida!.lat.toFixed(4)}, ${e.partida!.lng.toFixed(4)})` : `posição do celular: ${e.partida!.lat.toFixed(4)}, ${e.partida!.lng.toFixed(4)}` }))
   // V2 (RPU): paradas do roteiro público usado como modelo entram na frente dos lugares desejados do cadastro

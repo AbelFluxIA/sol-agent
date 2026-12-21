@@ -56,7 +56,7 @@ import prisma from '../services/database.service'
 import { registrarAcesso, referenciaDaConta, ipDeQuemUsa } from '../services/acessos.service'
 import { registrarEventoDoSite } from '../services/site-medicao.service'
 import { excluirConta } from '../services/conta.service'
-import { geocodeDestination } from '../services/weather.service'
+import { geocodeDestination, resolverDestinoDoPedido } from '../services/weather.service'
 import { salvarFotoPerfil } from '../services/perfil-foto.service'
 
 const router = Router()
@@ -610,6 +610,7 @@ router.get('/api/app/local-info', clientAuthMiddleware, async (req: Request, res
 })
 
 // ─── GET /api/app/perto ──────────────────────────────────────────────────────
+const pertoRecente = new Map<string, { lugares: unknown; em: number }>()
 // "Perto de você agora" (Guia): lugares abertos perto da pessoa, pelo perfil e pela hora.
 // Direto do Google Maps, na hora, sem guardar. Sem a Guia responde 403 (o app mostra o cadeado).
 router.get('/api/app/perto', clientAuthMiddleware, async (req: Request, res: Response) => {
@@ -619,7 +620,12 @@ router.get('/api/app/perto', clientAuthMiddleware, async (req: Request, res: Res
   try {
     const conv = await getOrCreateConversation(phone)
     if (!conv.hasCompanion) { res.status(403).json({ error: 'Recurso da Guia', motivo: 'sem_guia' }); return }
-    if (!podeHoje('perto', phone, 24)) { res.status(429).json({ error: 'Muitas consultas por hoje. Pergunte à Sol na conversa.' }); return }
+    // A tela pede a lista toda vez que abre: no mesmo ponto (uns 100 m), por 5 minutos, vale a resposta de antes
+    // e a consulta não conta no limite do dia. (Em 20/12 uma cliente fez 5 consultas em 3 minutos só navegando.)
+    const chavePerto = `${phone}|${lat.toFixed(3)}|${lng.toFixed(3)}`
+    const jaVisto = pertoRecente.get(chavePerto)
+    if (jaVisto && Date.now() - jaVisto.em < 5 * 60_000) { res.set('Cache-Control', 'private, no-store').json({ lugares: jaVisto.lugares }); return }
+    if (!estaDesbloqueado(phone) && !podeHoje('perto', phone, 24)) { res.status(429).json({ error: 'Muitas consultas por hoje. Pergunte à Sol na conversa.' }); return }
     // Não repete o que já está no roteiro de hoje
     const it = await getLatestItinerary(phone)
     const evitar = it?.rawItinerary ? nomesDasParadas(it.rawItinerary) : []
@@ -627,6 +633,8 @@ router.get('/api/app/perto', clientAuthMiddleware, async (req: Request, res: Res
     const perfil = [conv.touristProfile, conv.groupType, ...(cad?.gostos ?? [])].filter(Boolean).join(', ')
     const lugares = await pertoDeMim(phone, { lat, lng }, perfil, evitar)
     if (!lugares) { res.status(204).end(); return }
+    pertoRecente.set(chavePerto, { lugares, em: Date.now() })
+    if (pertoRecente.size > 500) pertoRecente.delete(pertoRecente.keys().next().value as string)
     res.set('Cache-Control', 'private, no-store').json({ lugares })
   } catch (err) {
     log.warn('perto de você falhou', { phone, step: 'perto', data: { error: (err as Error).message, status: (err as any)?.response?.status } })
@@ -860,8 +868,13 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
   const barreira = await barreiraDeConta(phone)
   if (barreira) { res.status(403).json({ error: barreira }); return }
   // O destino precisa existir no mapa ("asdfgh" gerava uma viagem fantasma que não abria). Falha de rede não barra.
-  const destinoExiste = await geocodeDestination(b.destino.trim()).then(() => true).catch((err: Error) => !/não encontrado para geocodifica/i.test(err.message))
-  if (!destinoExiste) { res.status(400).json({ error: 'Não encontrei esse destino. Confira o nome da cidade (ex.: "Recife - PE").' }); return }
+  // Endereço no lugar da cidade (rua, hotel, CEP): a Sol acha a cidade e usa o que foi escrito como hospedagem.
+  // (Em 20/12 isso recusou duas vezes o primeiro roteiro de uma cliente, que desistiu do app.)
+  const resolvido = await resolverDestinoDoPedido(b.destino)
+  if (!resolvido) { res.status(400).json({ error: 'Não encontrei esse destino. Aqui vai só a cidade (ex.: "Maceió - AL"). O endereço de onde você vai ficar vai no campo da hospedagem.' }); return }
+  const destinoDoPedido = resolvido.destino
+  const hospedagemDoDestino = resolvido.hospedagem
+  if (destinoDoPedido !== b.destino.trim()) log.info('roteiro pelo app: destino veio como endereço', { phone, step: 'app-criar-roteiro', data: { cidade: destinoDoPedido, virouHospedagem: !!hospedagemDoDestino } })
   // Duração máxima: 5 dias sem a Guia, 7 com a Guia (RA-ROT-24)
   const conv = await getOrCreateConversation(phone)
   const maxDias = conv.hasCompanion ? config.regras.maxDiasComGuia : config.regras.maxDiasSemGuia
@@ -877,12 +890,12 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
   if (!estaDesbloqueado(phone) && excedeu('criar-roteiro', phone, 3, 600_000)) { res.status(429).json({ error: 'Espere alguns minutos antes de pedir outro roteiro.' }); return }
   // V2 (RPU-03): "Usar este roteiro" leva as paradas do roteiro público; a conferência é refeita para as datas novas
   // O roteiro-modelo só vale se o pedido for para o mesmo destino dele (quem troca o destino começa do zero)
-  const modelo = veV2(phone) && typeof b.modelo === 'string' ? await paradasDoModelo(b.modelo, String(b.destino || '')).catch(() => []) : []
+  const modelo = veV2(phone) && typeof b.modelo === 'string' ? await paradasDoModelo(b.modelo, destinoDoPedido).catch(() => []) : []
   // V2 (IMP-03): lugares importados de um link ou vídeo e confirmados pela pessoa entram como lugares desejados;
   // a Sol organiza e confere cada um para as datas do pedido. Conta na cota como qualquer roteiro (RA-IMP-06).
   const importacao = veV2(phone) ? lugaresConfirmados(b.importacao) : null
   const pedido: PedidoRoteiroApp = {
-    destino: cortar(b.destino.trim(), 80),
+    destino: cortar(destinoDoPedido, 80),
     chegada: b.chegada,
     saida: b.saida,
     horaChegada: hora.test(b.horaChegada) ? b.horaChegada : undefined,
@@ -895,7 +908,7 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
       : undefined,
     tipos: Array.isArray(b.tipos) ? b.tipos.filter((t: unknown) => typeof t === 'string').slice(0, 3).map((t: string) => cortar(t, 40)) : [],
     custos: ['econômico', 'melhor custo-benefício', 'conforto'].includes(b.custos) ? b.custos : 'melhor custo-benefício',
-    hospedagem: typeof b.hospedagem === 'string' && b.hospedagem.trim() ? cortar(b.hospedagem.trim(), 120) : undefined,
+    hospedagem: typeof b.hospedagem === 'string' && b.hospedagem.trim() ? cortar(b.hospedagem.trim(), 120) : hospedagemDoDestino,
     origem: typeof b.origem === 'string' && b.origem.trim() ? cortar(b.origem.trim(), 80) : undefined,
     transporte: (['aviao', 'carro', 'onibus', 'local'] as const).find(t => t === b.transporte),
     partida: b.partida && Number.isFinite(Number(b.partida.lat)) && Number.isFinite(Number(b.partida.lng)) && Math.abs(Number(b.partida.lat)) <= 90 && Math.abs(Number(b.partida.lng)) <= 180

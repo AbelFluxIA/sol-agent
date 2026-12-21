@@ -410,3 +410,109 @@ export function nomeDoLugarNaLinha(linha: string): string | null {
   if (nome.length < 2 || nome.split(/\s+/).length > 8 || !/^[\p{Lu}\d"“']/u.test(nome)) return null
   return nome
 }
+
+// ─── Reparos de 21/12 (conversas reais de 16 a 20/12) ───────────────────────────────────────────
+
+const chaveDeNome = (s: string) => s.replace(/\*/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+const tirarBlocos = (linhas: string[], fora: Parada[]): string[] => {
+  const novo = [...linhas]
+  for (const p of [...fora].sort((a, b) => b.inicio - a.inicio)) {
+    const ate = p.fim < novo.length && novo[p.fim].trim() === '' ? p.fim + 1 : p.fim
+    novo.splice(p.inicio, ate - p.inicio)
+  }
+  return novo
+}
+
+// Primeiro dia: parada marcada para ANTES da hora em que a pessoa chega (ou de agora, se o roteiro é
+// para hoje) sai. Em 20/12 um pedido "13:00 a 22:00" ganhou "Manhã (11:00)" e almoço às 12:30.
+// Tolerância de 20 min. Se todas as paradas do dia ficariam de fora, nada é mexido (a decisão de
+// começar no dia seguinte é de quem recebe o pedido, antes de gerar).
+export function cortarAntesDaChegada(texto: string, chegadaMin: number | null): { texto: string; tiradas: string[] } {
+  if (chegadaMin === null || chegadaMin <= 6 * 60) return { texto, tiradas: [] }
+  const { linhas, paradas } = lerParadas(texto)
+  const doDia = paradas.filter(p => p.dia === 0 && !ehLogistica(p.nome))
+  const fora = doDia.filter(p => { const m = minutos(p.hora); return m !== null && m >= 5 * 60 && m < chegadaMin - 20 })
+  if (!fora.length || fora.length >= doDia.length) return { texto, tiradas: [] }
+  // A parada que passa a ser a primeira do dia não pode dizer "a X min de" uma parada que saiu
+  const primeira = doDia.find(p => !fora.includes(p))!
+  const nomesFora = fora.map(p => chaveDeNome(p.nome))
+  for (let i = primeira.inicio; i < primeira.fim; i++) {
+    if (!/^\s*🚗/.test(linhas[i])) continue
+    const linha = chaveDeNome(linhas[i])
+    if (nomesFora.some(n => n.length >= 4 && linha.includes(n))) linhas[i] = '🚗 *Primeira parada do dia*'
+    break
+  }
+  return { texto: tirarBlocos(linhas, fora).join('\n'), tiradas: fora.map(p => `${p.nome.replace(/\*/g, '')} (${p.hora})`) }
+}
+
+// A hospedagem da pessoa não é parada do roteiro (o hotel aparecia como "Manhã (09:30)", com ~0 min no local).
+// Sai quando o nome da parada é a própria hospedagem; "Jantar no restaurante do Hotel X" continua.
+export function tirarHospedagem(texto: string, hospedagem: string | null | undefined): { texto: string; tiradas: string[] } {
+  const GENERICAS = new Set(['hotel', 'pousada', 'hostel', 'apartamento', 'apartment', 'apart', 'flat', 'casa', 'airbnb', 'resort', 'rua', 'avenida', 'the', 'de', 'da', 'do', 'dos', 'das', 'em', 'no', 'na'])
+  const palavras = chaveDeNome(hospedagem ?? '').split(' ').filter(w => w.length >= 3 && !GENERICAS.has(w))
+  if (!palavras.length || /nao informad/.test(chaveDeNome(hospedagem ?? ''))) return { texto, tiradas: [] }
+  const { linhas, paradas } = lerParadas(texto)
+  const PROGRAMA = /restaurante|almo[cç]o|jantar|caf[eé]|bar\b|rooftop|spa\b|piscina|show|brunch/i
+  const fora = paradas.filter(p => {
+    const nome = chaveDeNome(p.nome)
+    return !PROGRAMA.test(p.nome) && palavras.every(w => nome.includes(w)) && nome.split(' ').length <= palavras.length + 3
+  })
+  if (!fora.length) return { texto, tiradas: [] }
+  return { texto: tirarBlocos(linhas, fora).join('\n'), tiradas: fora.map(p => p.nome.replace(/\*/g, '')) }
+}
+
+// Parada espremida: começa quando a anterior mal começou ("Museu às 10:00, ~2h30" e "Parque às 10:45").
+// fecharTempos tenta encurtar ou empurrar; quando nada cabe, o roteiro ficava com horários impossíveis.
+// Aqui a parada espremida sai (nunca refeição, evento com ingresso, traslado ou lugar pedido pela pessoa),
+// desde que o dia fique com pelo menos 3 paradas.
+export function tirarEspremidas(texto: string, protegidas: string[] = []): { texto: string; tiradas: string[] } {
+  const REFEICAO = /almo[cç]o|jantar|caf[eé]|restaurante|lanch|pizz|bistr|padaria|\bbar\b|pub\b|churrasc|food|mercado/i
+  const guardadas = protegidas.map(chaveDeNome).filter(x => x.length >= 4)
+  const tiradas: string[] = []
+  let atual = texto
+  for (let volta = 0; volta < 6; volta++) {
+    const { linhas, paradas } = lerParadas(atual)
+    let alvo: Parada | null = null
+    for (let i = 0; i < paradas.length - 1 && !alvo; i++) {
+      const p = paradas[i], q = paradas[i + 1]
+      if (q.dia !== p.dia || ehLogistica(p.nome) || ehLogistica(q.nome)) continue
+      const a = minutos(p.hora), b = minutos(q.hora), dur = duracaoMin(linhas.slice(p.inicio, p.fim))
+      if (a === null || b === null || dur === null || b < a) continue
+      const blocoQ = linhas.slice(q.inicio, q.fim)
+      const disponivel = b - a - Math.min(trajetoMin(blocoQ), 90)
+      // Só o caso sem conserto: sobra menos de 45 min e menos de 40% do tempo da visita
+      if (disponivel >= 45 || disponivel >= dur * 0.4) continue
+      const nomeQ = chaveDeNome(q.nome)
+      const ehRefeicao = REFEICAO.test(q.nome) || /^(almo|jantar|caf|lanche)/i.test(q.periodo) || REFEICAO.test(blocoQ.find(l => l.trim().startsWith('💬')) ?? '')
+      const temIngresso = blocoQ.some(l => /^\s*🎫/.test(l))
+      const pedida = guardadas.some(g => nomeQ.includes(g) || g.includes(nomeQ))
+      if (ehRefeicao || temIngresso || pedida) continue
+      if (paradas.filter(x => x.dia === q.dia && !ehLogistica(x.nome)).length <= 3) continue
+      alvo = q
+    }
+    if (!alvo) break
+    tiradas.push(`${alvo.nome.replace(/\*/g, '')} (${alvo.hora})`)
+    atual = tirarBlocos(linhas, [alvo]).join('\n')
+  }
+  return { texto: atual, tiradas }
+}
+
+// O que a pessoa pediu na conversa está no roteiro? Devolve os lugares pedidos que NÃO aparecem em
+// nenhuma parada (comparação por palavras, sem acento). Serve para o registro e para a mensagem final.
+export function pedidosQueFaltam(texto: string, lugares: string[]): string[] {
+  const { linhas, paradas } = lerParadas(texto)
+  const nomes = paradas.map(p => chaveDeNome(p.nome))
+  // Pedido por tipo de lugar ("coffee shop", "bar com música ao vivo"): o nome da parada é o do estabelecimento,
+  // então vale também o que está escrito na descrição dela
+  const blocos = paradas.map(p => chaveDeNome(linhas.slice(p.inicio, p.fim).filter(l => !/^\s*(🚗|📍|✅)/.test(l)).join(' ')))
+  const colado = (s: string) => s.replace(/ /g, '')
+  const VAZIAS = new Set(['casa', 'museu', 'museum', 'praia', 'parque', 'igreja', 'mercado', 'the', 'bairro', 'centro', 'distrito', 'district', 'das', 'der', 'die'])
+  return lugares.filter(l => {
+    const chave = chaveDeNome(l)
+    if (!chave) return false
+    const fortes = chave.split(' ').filter(w => w.length >= 4 && !VAZIAS.has(w))
+    const noNome = nomes.some(n => n.includes(chave) || colado(n).includes(colado(chave)) || (fortes.length > 0 && fortes.every(w => n.includes(w))))
+    const naDescricao = blocos.some(b => b.includes(chave) || colado(b).includes(colado(chave)))
+    return !noNome && !naDescricao
+  })
+}

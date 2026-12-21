@@ -6,7 +6,7 @@ export const solTools: OpenAI.Chat.ChatCompletionTool[] = [
     function: {
       name: 'gerar_roteiro_de_viagem',
       description:
-        'Gera um roteiro de viagem personalizado. Chame SOMENTE após coletar as 9 informações: nome, destino, cidade de origem, datas, horário de chegada, interesses/estilo, composição do grupo, hospedagem e horário de volta.',
+        'Gera um roteiro de viagem personalizado. Chame SOMENTE após coletar as 9 informações: nome, destino, cidade de origem, datas, horário de chegada, interesses/estilo, composição do grupo, hospedagem e horário de volta. Tudo o que o cliente pediu para o roteiro na conversa (lugares, o que não quer, como se desloca) TEM de ir nos campos lugares_pedidos, nao_quer, como_se_desloca e outros_pedidos: o que não for passado aqui NÃO entra no roteiro.',
       parameters: {
         type: 'object',
         properties: {
@@ -65,6 +65,24 @@ NUNCA escreva apenas "viajante econômico" sem especificar o tipo de experiênci
             enum: ['aviao', 'carro', 'onibus', 'local', 'nao_informado'],
             description: 'Como o cliente volta no último dia: "aviao", "carro", "onibus" ou "local" (mora ou já está na cidade, sem viagem de volta). Use "nao_informado" se ele não disse. NUNCA suponha avião. Se for natural, pergunte junto com o horário de volta.',
           },
+          lugares_pedidos: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'TODOS os lugares, bairros, passeios ou tipos de lugar que o cliente pediu para ter no roteiro, em qualquer mensagem desta conversa, inclusive os que VOCÊ sugeriu e ele aceitou ("monta com esses"). Um por item, com o nome do lugar. Ex.: ["Casa de Anne Frank", "Red Light District", "coffee shop", "Votivkirche"]. Lista vazia se ele não pediu nenhum lugar.',
+          },
+          nao_quer: {
+            type: 'string',
+            description: 'O que o cliente disse que NÃO quer no roteiro, com as palavras dele. Ex.: "shows e peças de teatro", "museus", "lugares caros", "nada de praia". Deixe vazio se ele não disse.',
+          },
+          como_se_desloca: {
+            type: 'string',
+            enum: ['transporte_publico', 'a_pe', 'carro', 'app_ou_taxi', 'nao_informado'],
+            description: 'Como o cliente vai andar pela cidade, se ele disse: "transporte_publico" (ônibus, metrô, bonde, "deslocamento barato"), "a_pe", "carro" (próprio ou alugado), "app_ou_taxi" (Uber, 99, táxi, "estou sem carro"). Use "nao_informado" se ele não disse.',
+          },
+          outros_pedidos: {
+            type: 'string',
+            description: 'Outros pedidos do cliente para ESTE roteiro que não cabem nos outros campos, com as palavras dele, em uma frase. Ex.: "lugares instagramáveis", "quer começar às 9h e ficar na rua até 22h", "incluir a programação de Natal da cidade", "ritmo tranquilo, com criança pequena". Deixe vazio se não houver.',
+          },
         },
         required: [
           'destino',
@@ -95,13 +113,13 @@ NUNCA escreva apenas "viajante econômico" sem especificar o tipo de experiênci
     function: {
       name: 'trocar_parada',
       description:
-        'Troca UMA parada do roteiro do cliente por outra opção (só com a Guia ativa). Use quando ele pedir para trocar ou substituir uma parada, por exemplo "troca o museu de amanhã por praia" ou "não quero mais o restaurante X". Se não der para saber QUAL parada, pergunte antes de chamar. Não serve para tirar uma parada sem repor nem para mudar horários.',
+        'Troca UMA parada do roteiro do cliente por outra opção (só com a Guia ativa). Use quando ele pedir para trocar ou substituir uma parada, por exemplo "troca o museu de amanhã por praia" ou "não quero mais o restaurante X". Para INCLUIR um lugar que ele pediu ("adiciona o memorial X", "faltou a Casa de Anne Frank"), escolha a parada do roteiro que menos combina com o que ele quer e troque por esse lugar. Se ele pediu VÁRIAS mudanças na mesma mensagem, chame esta ferramenta uma vez para CADA mudança, todas de uma vez. Se não der para saber QUAL parada, pergunte antes de chamar. Não serve para tirar uma parada sem repor nem para mudar horários.',
       parameters: {
         type: 'object',
         properties: {
           parada: { type: 'string', description: 'Nome da parada a trocar, como aparece no roteiro do cliente' },
           dia: { type: 'integer', description: 'Número do dia no roteiro (1, 2, 3...), se der para saber pela conversa (hoje, amanhã)' },
-          pedido: { type: 'string', description: 'O que o cliente quer no lugar, com as palavras dele (ex.: "praia", "algo coberto", "um lugar mais barato"). Deixe vazio se ele não disse.' },
+          pedido: { type: 'string', description: 'O que o cliente quer no lugar, com as palavras dele (ex.: "praia", "algo coberto", "um lugar mais barato"). Se ele pediu um lugar pelo nome, escreva o nome ("Casa de Anne Frank"). Deixe vazio se ele não disse.' },
         },
         required: ['parada'],
       },
@@ -139,13 +157,13 @@ NUNCA escreva apenas "viajante econômico" sem especificar o tipo de experiênci
     function: {
       name: 'buscar_sugestao_confiavel',
       description:
-        'Busca em tempo real (Google Search) por lugares/estabelecimentos reais e atualmente abertos perto do cliente. SEMPRE use em vez de responder de memória quando o cliente pedir recomendação de lugar específico em tempo real no modo Sol Guia (ex: "o que tem perto de mim agora", "onde jantar perto daqui", "farmácia aberta agora"). NÃO use para perguntas sobre o roteiro já planejado.',
+        'Busca em tempo real (Google Search) por lugares/estabelecimentos reais e atualmente abertos perto do cliente. SEMPRE use em vez de responder de memória quando o cliente pedir recomendação de lugar específico em tempo real no modo Sol Guia (ex: "o que tem perto de mim agora", "onde jantar perto daqui", "farmácia aberta agora"). Use TAMBÉM quando ele perguntar o que fica perto da hospedagem ou do endereço dele, a distância ou o tempo a pé até um lugar ("qual a praia mais perto do nosso endereço?"), bares ou restaurantes com alguma característica ("bar com música ao vivo"), programação e eventos da cidade, e horários ou onde comprar passagem de trem, ônibus e ingresso: nada disso você sabe de memória. NÃO use para perguntas sobre o roteiro já planejado.',
       parameters: {
         type: 'object',
         properties: {
           pergunta: {
             type: 'string',
-            description: 'O que o cliente pediu NESTA mensagem, com as palavras dele, sem acrescentar nada. NÃO inclua bairro, ponto de referência nem cidade que ele não disse (o sistema já sabe a posição do celular). NÃO inclua coordenadas. NÃO acrescente exigências de conversas antigas (coberto, por causa da chuva, barato, tipo de comida) se ele não pediu agora. Ex.: cliente diz "o que tem de bom perto de mim agora?" → "o que tem de bom perto de mim agora"; cliente diz "e pra jantar?" depois de falar de Tambaú → "onde jantar em Tambaú".',
+            description: 'O que o cliente pediu NESTA mensagem, com as palavras dele, sem acrescentar nada. NÃO inclua bairro, ponto de referência nem cidade que ele não disse (o sistema já sabe a posição do celular). NÃO inclua coordenadas. NÃO acrescente exigências de conversas antigas (coberto, por causa da chuva, barato, tipo de comida) se ele não pediu agora. Ex.: cliente diz "o que tem de bom perto de mim agora?" → "o que tem de bom perto de mim agora"; cliente diz "e pra jantar?" depois de falar de Tambaú → "onde jantar em Tambaú". Se a mensagem dele só faz sentido junto com a anterior ("sim, quero", "gostaria do link", "e os horários?"), escreva a pergunta COMPLETA com o assunto da conversa (ex.: "onde comprar passagem de trem de Viena para Bratislava").',
           },
         },
         required: ['pergunta'],
@@ -185,6 +203,10 @@ export interface GerarRoteirArgs {
   horario_volta: string
   cidade_origem: string
   transporte_volta?: string
+  lugares_pedidos?: string[]
+  nao_quer?: string
+  como_se_desloca?: string
+  outros_pedidos?: string
 }
 
 export interface RoteiroPersonalizadoArgs {

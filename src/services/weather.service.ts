@@ -5,6 +5,7 @@ import { log } from '../logger'
 export interface Coordinates {
   lat: number
   lon: number
+  fuso?: string // fuso horário do lugar, como o mapa devolve ("Europe/Amsterdam")
 }
 
 const OPEN_METEO_TIMEOUT = 12_000
@@ -82,8 +83,67 @@ export async function geocodeDestination(destination: string): Promise<Coordinat
       : sufixo ? lista.find(r => semAcento(String(r.country ?? '')) === semAcento(sufixo)) : null) ?? lista[0]
     if (!result) throw new Error(`Destino "${query}" não encontrado para geocodificação`)
     log.info('geocodificado', { step: 'geocode', data: { query, lat: result.latitude, lon: result.longitude } })
-    return { lat: result.latitude, lon: result.longitude }
+    return { lat: result.latitude, lon: result.longitude, fuso: typeof result.timezone === 'string' && result.timezone ? result.timezone : undefined }
   })
+}
+
+// A pessoa escreveu um ENDEREÇO (rua, hotel, CEP) no campo do destino. Em 20/12 isso recusou duas vezes o
+// roteiro de uma pessoa nova (rua, bairro e CEP no lugar da cidade), que desistiu do app. Aqui o endereço vira
+// a cidade em que ele fica ("Maceió - AL"), pelo mapa aberto (OpenStreetMap). null = não achei.
+export async function cidadeDeUmEndereco(texto: string): Promise<{ destino: string; ehEndereco: boolean } | null> {
+  const limpo = texto.replace(/\b\d{5}-?\d{3}\b/g, ' ').replace(/\s+/g, ' ').replace(/\s+,/g, ',').trim()
+  if (limpo.length < 4) return null
+  const { data } = await axios.get('https://nominatim.openstreetmap.org/search', {
+    params: { q: limpo, format: 'jsonv2', addressdetails: 1, limit: 1, 'accept-language': 'pt-BR' },
+    headers: { 'User-Agent': 'Sol-assistente-de-viagem/1.0 (painel.tripsol.com.br)' },
+    timeout: 8000,
+  })
+  const r = Array.isArray(data) ? data[0] : null
+  const a = r?.address ?? {}
+  const cidade: string | undefined = a.city || a.town || a.municipality || a.village
+  if (!cidade) return null
+  const uf = a.country_code === 'br' ? Object.keys(ESTADOS).find(u => semAcento(ESTADOS[u]) === semAcento(String(a.state ?? ''))) : undefined
+  const destino = uf ? `${cidade} - ${uf}` : a.country ? `${cidade} - ${a.country}` : cidade
+  const ehEndereco = !['city', 'town', 'municipality', 'village', 'state', 'country', 'administrative'].includes(String(r.addresstype ?? r.type ?? ''))
+  log.info('destino escrito como endereço: cidade achada', { step: 'geocode', data: { cidade: destino, ehEndereco } })
+  return { destino, ehEndereco }
+}
+
+// Destino de um pedido de roteiro feito pelo app: a cidade como foi escrita, se o mapa a conhece; se for um
+// endereço, a cidade dele (e o endereço vira a hospedagem). null = não existe. Falha de rede não barra o pedido.
+export async function resolverDestinoDoPedido(texto: string): Promise<{ destino: string; hospedagem?: string } | null> {
+  const escrito = texto.trim()
+  const existe = await geocodeDestination(escrito).then(() => true).catch((err: Error) => !/não encontrado para geocodifica/i.test(err.message))
+  if (existe) return { destino: escrito }
+  const achado = await cidadeDeUmEndereco(escrito).catch(() => null)
+  if (!achado) return null
+  const cidadeExiste = await geocodeDestination(achado.destino).then(() => true).catch(() => false)
+  if (!cidadeExiste) return null
+  return { destino: achado.destino, hospedagem: achado.ehEndereco ? escrito.slice(0, 120) : undefined }
+}
+
+// Data e hora de AGORA no destino (em Amsterdã às 23h30 ainda são 19h30 em Brasília). Em 20/12 um pedido
+// feito à noite em Amsterdã ganhou um "dia 1" inteiro num dia que lá já tinha acabado. Sem o fuso do
+// destino (mapa fora do ar, destino não achado), vale o horário de Brasília, como antes.
+const fusos = new Map<string, { fuso: string | null; em: number }>()
+export async function agoraNoDestino(destino: string): Promise<{ data: string; minutos: number; fuso: string; doDestino: boolean }> {
+  const chave = destino.trim().toLowerCase()
+  let guardado = fusos.get(chave)
+  if (!guardado || Date.now() - guardado.em > 6 * 3600_000) {
+    const fuso = await Promise.race([
+      geocodeDestination(destino).then(c => c.fuso ?? null).catch(() => null),
+      new Promise<null>(ok => setTimeout(() => ok(null), 6000)),
+    ])
+    guardado = { fuso, em: Date.now() }
+    if (fuso) { fusos.set(chave, guardado); if (fusos.size > 2000) fusos.delete(fusos.keys().next().value as string) }
+  }
+  let fuso = guardado.fuso ?? 'America/Sao_Paulo'
+  const ler = (f: string) => {
+    const agora = new Date()
+    const [h, m] = agora.toLocaleTimeString('pt-BR', { timeZone: f, hour: '2-digit', minute: '2-digit', hour12: false }).split(':').map(Number)
+    return { data: agora.toLocaleDateString('en-CA', { timeZone: f }), minutos: (h % 24) * 60 + m }
+  }
+  try { return { ...ler(fuso), fuso, doDestino: !!guardado.fuso } } catch { fuso = 'America/Sao_Paulo'; return { ...ler(fuso), fuso, doDestino: false } }
 }
 
 export async function getWeatherData(
