@@ -4,6 +4,7 @@
 // A IA pode errar evento: só entram os que têm data dentro do período e link de fonte,
 // e quem mostra para a pessoa sempre mostra a fonte.
 import axios from 'axios'
+import { createHash } from 'crypto'
 import { lookup } from 'dns/promises'
 import { isIP } from 'net'
 import prisma from './database.service'
@@ -196,4 +197,57 @@ Responda SOMENTE com um array JSON, sem texto antes ou depois:
     log.warn('busca de eventos falhou', { phone, step: 'eventos', data: { cidade, error: (err as Error).message } })
     return []
   }
+}
+
+// ─── Próximos 7 dias (widget da tela inicial e tela "Eventos próximos" do app) ──────────────
+// Janela fixa de hoje a hoje+6 (horário de Brasília): assim a busca de uma cidade serve para todo
+// mundo o dia inteiro. Quem chama diz se ainda pode disparar uma busca nova (limite por pessoa);
+// lista já guardada sai sempre, sem gastar o limite.
+export interface EventoProximo extends Evento { id: string }
+
+const hojeBR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+const somarDias = (dia: string, n: number) => {
+  const d = new Date(`${dia}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+const idDoEvento = (e: Evento) => createHash('sha1').update(`${e.data}|${normalizar(e.titulo)}`).digest('hex').slice(0, 10)
+
+async function guardados(cidade: string, de: string, ate: string): Promise<Evento[] | null> {
+  try {
+    const chave = normalizar(cidade)
+    const r = await prisma.$queryRaw<{ eventos: Evento[] | null; novo: boolean }[]>`
+      select eventos, criado_em > now() - interval '3 hours' as novo from public.sol_eventos
+      where cidade = ${chave} and de = ${de}::date and ate = ${ate}::date and criado_em > now() - interval '24 hours'`
+    if (!r.length) return null
+    const lista = r[0].eventos ?? []
+    // Lista vazia vale só 3 horas (pode ter sido falha da busca)
+    return lista.length || r[0].novo ? lista : null
+  } catch { return null }
+}
+
+const buscasEmAndamento = new Map<string, Promise<Evento[]>>()
+
+export async function eventosProximos(cidade: string, phone: string, podeBuscar: () => boolean): Promise<{ cidade: string; de: string; ate: string; eventos: EventoProximo[] }> {
+  const de = hojeBR()
+  const ate = somarDias(de, 6)
+  let lista = await guardados(cidade, de, ate)
+  if (!lista) {
+    const chave = `${normalizar(cidade)}|${de}`
+    let busca = buscasEmAndamento.get(chave)
+    // Duas pessoas pedindo a mesma cidade ao mesmo tempo: uma busca só
+    if (!busca && podeBuscar()) {
+      busca = eventosDaCidade(cidade, de, ate, phone).finally(() => buscasEmAndamento.delete(chave))
+      buscasEmAndamento.set(chave, busca)
+    }
+    lista = busca ? await busca : []
+  }
+  const vistos = new Set<string>()
+  const eventos = lista
+    .filter(e => e && iso.test(e.data) && e.data >= de && e.data <= ate && !!e.titulo && /^https?:\/\//i.test(e.fonte ?? ''))
+    .map(e => ({ ...e, id: idDoEvento(e) }))
+    .filter(e => (vistos.has(e.id) ? false : (vistos.add(e.id), true)))
+    // Por dia; no mesmo dia, primeiro os que têm hora
+    .sort((a, b) => a.data.localeCompare(b.data) || (a.hora ?? '99:99').localeCompare(b.hora ?? '99:99') || a.titulo.localeCompare(b.titulo))
+  return { cidade, de, ate, eventos }
 }

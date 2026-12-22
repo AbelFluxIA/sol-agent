@@ -56,7 +56,8 @@ import prisma from '../services/database.service'
 import { registrarAcesso, referenciaDaConta, ipDeQuemUsa } from '../services/acessos.service'
 import { registrarEventoDoSite } from '../services/site-medicao.service'
 import { excluirConta } from '../services/conta.service'
-import { geocodeDestination, resolverDestinoDoPedido } from '../services/weather.service'
+import { geocodeDestination, resolverDestinoDoPedido, rotuloDoDestino } from '../services/weather.service'
+import { eventosProximos } from '../services/eventos.service'
 import { salvarFotoPerfil } from '../services/perfil-foto.service'
 
 const router = Router()
@@ -664,6 +665,28 @@ router.post('/api/app/avisos/lido', clientAuthMiddleware, async (req: Request, r
   try { await dispensarAviso(phone, id); res.json({ ok: true }) } catch (err) {
     log.error('erro ao dispensar aviso', err, { phone, step: 'avisos' })
     res.status(500).json({ error: 'Não consegui salvar agora' })
+  }
+})
+
+// ─── GET /api/app/eventos-proximos ───────────────────────────────────────────
+// Eventos dos próximos 7 dias numa cidade, com a fonte de cada um. Usado pelo widget da tela inicial
+// (até 2 eventos) e pela tela "Eventos próximos" do app. A busca de uma cidade serve para todo mundo
+// por 24 horas; cada pessoa só dispara poucas buscas novas por dia. Conta de menor não recebe eventos
+// (a Sol ainda não sabe a classificação etária de cada evento).
+router.get('/api/app/eventos-proximos', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  const pedida = typeof req.query.cidade === 'string' ? cortar(req.query.cidade.replace(/\s+/g, ' ').trim(), 80) : ''
+  if (!/\p{L}{2}/u.test(pedida) || /[<>{}`\\]|https?:/i.test(pedida)) { res.status(400).json({ error: 'Informe a cidade' }); return }
+  try {
+    const nascimento = (await lerCadastro(phone).catch(() => null))?.nascimento
+    if (nascimento && Date.now() - Date.parse(`${nascimento}T12:00:00Z`) < 18 * 365.25 * 86400_000) { res.set('Cache-Control', 'private, no-store').json({ cidade: pedida, eventos: [] }); return }
+    // "Maceió" e "Maceió - AL" viram o mesmo nome, para a busca guardada servir aos dois
+    const cidade = await rotuloDoDestino(pedida).catch(() => pedida)
+    const r = await eventosProximos(cidade || pedida, phone, () => podeHoje('eventos-proximos', phone, 6))
+    res.set('Cache-Control', 'private, no-store').json(r)
+  } catch (err) {
+    log.error('erro ao listar eventos próximos', err, { phone, step: 'eventos' })
+    res.json({ cidade: pedida, eventos: [] })
   }
 })
 
