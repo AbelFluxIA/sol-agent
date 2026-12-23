@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express'
 import { pastaDaConta } from '../services/foto-publica.service'
-import { processMessage, generateAndSendItinerary, responderOfertaGuia, receberFoto } from '../agents/sol.agent'
+import { processMessage, generateAndSendItinerary, responderOfertaGuia, receberFoto, dicaParaTranscricao } from '../agents/sol.agent'
 import { canalAtual } from '../services/canal.service'
 import { tratarMensagemDeLogin } from '../services/login.service'
 import { registrarPresenca } from '../services/presenca.service'
@@ -171,7 +171,8 @@ router.post('/webhook/whatsapp', async (req: Request, res: Response) => {
       log.info('áudio recebido', { phone, step: 'whisper-transcribe' })
       try {
         const { buffer, mimeType } = await log.timed(phone, 'whisper-transcribe', () => downloadMedia(mediaId))
-        text = await log.timed(phone, 'whisper-transcribe', () => transcribeAudio(buffer, mimeType))
+        const dica = await dicaParaTranscricao(phone)
+        text = await log.timed(phone, 'whisper-transcribe', () => transcribeAudio(buffer, mimeType, dica))
         log.info('transcrição concluída', { phone, step: 'whisper-transcribe', data: { preview: text?.substring(0, 60) } })
       } catch (err) {
         log.error('erro ao transcrever áudio', err, { phone, step: 'whisper-transcribe' })

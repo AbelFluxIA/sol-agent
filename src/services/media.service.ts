@@ -19,13 +19,16 @@ function extensaoDoAudio(mimeType: string): string {
   return 'ogg'
 }
 
-export async function transcribeAudio(buffer: Buffer, mimeType: string): Promise<string> {
+// dica: nomes que a pessoa provavelmente vai dizer (a cidade da viagem, a cidade em que ela está). Sem isso a
+// transcrição errava nome de cidade (23/12: "Garanhuns" virou "Garimuiz" e a busca não achou a rodoviária).
+export async function transcribeAudio(buffer: Buffer, mimeType: string, dica?: string): Promise<string> {
   const ext = extensaoDoAudio(mimeType)
   const file = await toFile(buffer, `audio.${ext}`, { type: mimeType })
   const result = await openai.audio.transcriptions.create({
     file,
     model: 'whisper-1',
     language: 'pt',
+    ...(dica ? { prompt: dica.slice(0, 400) } : {}),
   })
   return result.text
 }

@@ -48,7 +48,7 @@ app.use(cors({
     ...(process.env.APP_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean),
   ],
   methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Sol-IA'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Sol-IA', 'X-Sol-Posicao'],
 }))
 
 // Middlewares

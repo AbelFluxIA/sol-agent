@@ -4,7 +4,7 @@ import { pegarBotoes, botoesDeEntrada } from '../services/botoes-prontos'
 import jwt from 'jsonwebtoken'
 import { getOrCreateConversation, getLatestItinerary, getAccountStats, getRecentMessages, updateConversation, resolvePhone, listItineraries, getItineraryForPhone, updateItinerary, phoneVariants } from '../services/database.service'
 import { sendWithTyping } from '../services/whatsapp.service'
-import { processMessage, responderOfertaGuia, receberFoto, criarRoteiroPeloApp, PedidoRoteiroApp } from '../agents/sol.agent'
+import { processMessage, responderOfertaGuia, receberFoto, criarRoteiroPeloApp, PedidoRoteiroApp, anotarPosicaoDoCelular, dicaParaTranscricao } from '../agents/sol.agent'
 import { marcarUsoDaContaDasLojas } from '../services/conta-lojas.service'
 import { appDeLojaDoPedido, marcarOrigemDoPedido, semVendaNaResposta } from '../services/app-loja'
 import { traduzir, IDIOMAS } from '../services/traducao.service'
@@ -454,10 +454,16 @@ router.post(
     if (!Buffer.isBuffer(audio) || audio.length < 500) { res.status(400).json({ error: 'Áudio vazio' }); return }
     const mimeType = String(req.headers['content-type'] || 'audio/webm').split(';')[0]
     try {
-      const texto = (await log.timed(phone, 'whisper-transcribe', () => transcribeAudio(audio, mimeType))).trim()
+      // Posição do celular (cabeçalho "lat,lng", mandado pelo app quando a pessoa já liberou a localização): sem ela,
+      // um áudio dizendo "estou aqui na rodoviária" era respondido com a posição de meia hora antes (23/12)
+      const [lat, lng] = String(req.headers['x-sol-posicao'] ?? '').split(',').map(Number)
+      const posicao = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0) ? { lat, lng } : undefined
+      if (posicao) await anotarPosicaoDoCelular(phone, posicao.lat, posicao.lng)
+      const dica = await dicaParaTranscricao(phone)
+      const texto = (await log.timed(phone, 'whisper-transcribe', () => transcribeAudio(audio, mimeType, dica))).trim()
       if (!texto) { res.json({ texto: '', reply: 'Não consegui entender o áudio. Pode gravar de novo?' }); return }
       cancelGuiaReminder(phone)
-      const reply = await processMessage(phone, texto, 'app')
+      const reply = await processMessage(phone, texto, 'app', { posicao })
       res.json({ texto, reply: formatoDeConversa(reply ?? 'Tudo certo!'), botoes: pegarBotoes(phone) })
     } catch (err) {
       log.error('erro no áudio do app', err, { phone, step: 'app-audio' })
@@ -647,6 +653,7 @@ router.get('/api/app/perto', clientAuthMiddleware, async (req: Request, res: Res
     const evitar = it?.rawItinerary ? nomesDasParadas(it.rawItinerary) : []
     const cad = await lerCadastro(phone).catch(() => null)
     const perfil = [conv.touristProfile, conv.groupType, ...(cad?.gostos ?? [])].filter(Boolean).join(', ')
+    void anotarPosicaoDoCelular(phone, lat, lng) // a conversa com a Sol passa a saber onde a pessoa está agora
     const lugares = await pertoDeMim(phone, { lat, lng }, perfil, evitar)
     if (!lugares) { res.status(204).end(); return }
     pertoRecente.set(chavePerto, { lugares, em: Date.now() })
