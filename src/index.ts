@@ -10,6 +10,7 @@ import appRoutes from './routes/app.routes'
 import prisma from './services/database.service'
 import { startDailyJobs, startAvisosDaGuia } from './jobs/daily'
 import { desativarLinksVencidos } from './services/link-privado.service'
+import { ligarConversaPorVoz } from './routes/voz.ws'
 import { manterGuiasNoPrazo } from './services/guia-prazo.service'
 import { carregarEquipe, manterGuiaDaEquipe } from './services/equipe.service'
 import { manterGuiaLiberada } from './services/guia-liberada.service'
@@ -182,6 +183,8 @@ async function bootstrap() {
     })
     // Conexões que abrem e não terminam o pedido (cliente lento ou ataque): o padrão do Node
     // segura cada uma por 5 minutos. 2 minutos bastam até para um áudio grande em internet ruim.
+    // Conversa por voz em tempo real (V2 · VOZ): WebSocket em /api/app/voz/ws
+    ligarConversaPorVoz(servidor)
     servidor.requestTimeout = 120_000
     servidor.headersTimeout = 30_000
     servidor.keepAliveTimeout = 65_000

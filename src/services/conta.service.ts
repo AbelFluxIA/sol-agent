@@ -108,6 +108,7 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   await prisma.$executeRaw`update public.sol_dicas d set uteis = (select count(*)::int from public.sol_dicas_votos v where v.dica_id = d.id) where d.uteis <> (select count(*)::int from public.sol_dicas_votos v where v.dica_id = d.id)`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_voos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_links_privados where phone = ${phone}`.catch(() => {})
+  await prisma.$executeRaw`delete from public.sol_voz_uso where phone = ${phone}`.catch(() => {})
   // Vídeos nos lugares (V2 · VID) e códigos promocionais (V2 · COD: o cupom gasto não volta para o código)
   await prisma.$executeRaw`delete from public.sol_videos where phone = ${phone}`.catch(() => {})
   await prisma.$executeRaw`delete from public.sol_videos_ocultos where phone = ${phone}`.catch(() => {})

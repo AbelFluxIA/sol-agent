@@ -107,6 +107,17 @@ export const config = {
     tradutorMensagensDia: Number(process.env.TRANSLATE_MAX_MESSAGES_PER_DAY ?? 50),
   },
 
+  // Conversa por voz em tempo real (V2 · VOZ, Gemini Live; RA-VOZ-11, D-510). Quem usa: "equipe" (ADMIN_PHONES),
+  // "todos" ou "nao". Tempo: sem a Guia, 2 minutos por mês (D-555); com a Guia, uso justo por dia (D-490).
+  voz: {
+    ligadaPara: (process.env.VOZ_LIGADA || 'equipe') as 'equipe' | 'todos' | 'nao',
+    modelo: process.env.VOZ_MODELO || 'gemini-live-1',
+    nomeDaVoz: process.env.VOZ_NOME_DA_VOZ || 'Kore',
+    gratisMinMes: Number(process.env.VOZ_GRATIS_MIN_MES ?? 2),
+    guiaMinDia: Number(process.env.VOZ_GUIA_MIN_DIA ?? 30),
+    sessaoMaxMin: Number(process.env.VOZ_SESSAO_MAX_MIN ?? 10),
+  },
+
   // Endereço público do app/painel (links de roteiro, mural e conta enviados ao cliente)
   appPublicUrl: (process.env.APP_PUBLIC_URL || 'https://painel.tripsol.com.br').replace(/\/+$/, ''),
 

@@ -22,6 +22,7 @@ import { guiaLiberadaAte, darGuiaLiberada } from '../services/guia-liberada.serv
 import { Readable } from 'stream'
 import { fotoOriginal, type TipoDePagina } from '../services/foto-publica.service'
 import { cortar } from '../services/texto-seguro'
+import { situacaoDaVoz, vozLigadaPara } from '../services/voz.service'
 import { lerLink, lerVideo, videoOcupado, lugarIdentificado, lugaresConfirmados, nomeDeLugar, type Leitura } from '../services/importar.service'
 import { albumComLinks, criarLinkDaViagem, desativarLinkDaViagem, viagemPublica } from '../services/viagem-link.service'
 import { criarPedido, textoDoPedido, gerarCodigo, conferirCodigoDetalhado, telefoneDoPedido, pedidoExiste, finalidadeDoPedido, bloqueadoAte } from '../services/login.service'
@@ -105,6 +106,18 @@ function ehODono(req: Request, dono: string): boolean {
     const p = jwt.verify(auth.slice(7), JWT_SECRET, { algorithms: ['HS256'] }) as { phone?: string; uso?: string }
     return !p.uso && !!p.phone && phoneVariants(p.phone).includes(dono)
   } catch { return false }
+}
+
+// A mesma conferência do clientAuthMiddleware, para quem não passa pelo Express (a conversa por voz, V2 · VOZ)
+export async function phoneDoToken(token: string): Promise<string | null> {
+  let payload: { phone?: string; iat?: number; uso?: string }
+  try { payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as typeof payload } catch { return null }
+  if (payload.uso || !payload.phone) return null
+  const phone = await phoneDaConversa(payload.phone)
+  const pedida = exclusaoPedidaEm(phone)
+  if (pedida && (payload.iat ?? 0) * 1000 < pedida) return null
+  marcarUsoDaContaDasLojas(phone)
+  return phone
 }
 
 export function clientAuthMiddleware(req: Request, res: Response, next: NextFunction) {
@@ -303,6 +316,8 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       admin: ehAdmin(phone),
       // Recursos da V2 liberados para esta conta (todo mundo, quando V2_PARA_TODOS está ligado)
       v2: veV2(phone),
+      // Conversa por voz (V2 · VOZ): o botão aparece; o tempo que sobra vem de GET /api/app/voz
+      voz: vozLigadaPara(phone),
       // Só para a equipe: recursos desbloqueados (sem limite e sem pagamento) e recursos da V2 visíveis
       equipe: ehAdmin(phone) ? { desbloqueado: estaDesbloqueado(phone), v2: veV2(phone) } : undefined,
       // Roteiros gerados nesta semana (RA-ROT-01) e cadastro/aceites do app
@@ -640,6 +655,16 @@ router.get('/api/app/perto', clientAuthMiddleware, async (req: Request, res: Res
   } catch (err) {
     log.warn('perto de você falhou', { phone, step: 'perto', data: { error: (err as Error).message, status: (err as any)?.response?.status } })
     res.status(204).end()
+  }
+})
+
+// ─── GET /api/app/voz ────────────────────────────────────────────────────────
+// Conversa por voz (V2 · VOZ): se a conta pode usar agora e quanto tempo sobra (mês sem a Guia, dia com a Guia)
+router.get('/api/app/voz', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try { res.set('Cache-Control', 'private, no-store').json(await situacaoDaVoz(phone)) } catch (err) {
+    log.error('erro ao ler o tempo de voz', err, { phone, step: 'voz' })
+    res.status(500).json({ error: 'Não consegui ver agora' })
   }
 })
 

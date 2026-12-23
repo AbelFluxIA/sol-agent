@@ -9,6 +9,8 @@ import { log } from '../logger'
 const PRICING: Record<string, { input: number; output: number }> = {
   'gpt-4.1-mini': { input: 0.40, output: 1.60 },
   'gemini-2.5-flash': { input: 0.30, output: 2.50 },
+  // Conversa por voz (Gemini Live 1): preço do áudio, que é quase tudo o que passa (entrada US$ 3, saída US$ 12 por 1M)
+  'gemini-live-1': { input: 3.00, output: 12.00 },
 }
 
 interface LogApiUsageParams {
