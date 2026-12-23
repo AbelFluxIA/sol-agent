@@ -9,6 +9,7 @@ import routes from './routes'
 import appRoutes from './routes/app.routes'
 import prisma from './services/database.service'
 import { startDailyJobs, startAvisosDaGuia } from './jobs/daily'
+import { desativarLinksVencidos } from './services/link-privado.service'
 import { manterGuiasNoPrazo } from './services/guia-prazo.service'
 import { carregarEquipe, manterGuiaDaEquipe } from './services/equipe.service'
 import { manterGuiaLiberada } from './services/guia-liberada.service'
@@ -160,7 +161,13 @@ async function bootstrap() {
     if (process.env.MODO_CARGA !== '1') setTimeout(exclusoes, 60_000).unref()
 
     // Registros com prazo legal: acesso (6 meses) e compra (5 anos). Limpeza uma vez por dia.
-    const limpeza = () => { limparRegistrosVencidos().catch(err => log.error('erro na limpeza de registros legais', err, { step: 'acessos' })); limparEventosDoSite().catch(err => log.error('erro na limpeza dos eventos do site', err, { step: 'site' })) }
+    // Junto, os links privados de roteiro que passaram do prazo (3 dias depois do fim da viagem, D-556) ficam
+    // marcados como desativados. Eles já não abrem desde o fim do prazo: a conferência é feita a cada abertura.
+    // Fica aqui (e não nas rotinas diárias) porque estas não rodam com DISABLE_DAILY_JOBS e não mandam mensagem.
+    const linksVencidos = () => desativarLinksVencidos()
+      .then(n => { if (n > 0) log.info('links privados de roteiro vencidos desativados', { step: 'v2-rpu', data: { n } }) })
+      .catch(err => log.error('erro ao desativar links privados vencidos', err, { step: 'v2-rpu' }))
+    const limpeza = () => { limparRegistrosVencidos().catch(err => log.error('erro na limpeza de registros legais', err, { step: 'acessos' })); limparEventosDoSite().catch(err => log.error('erro na limpeza dos eventos do site', err, { step: 'site' })); void linksVencidos() }
     setInterval(limpeza, 24 * 3600_000).unref()
     if (process.env.MODO_CARGA !== '1') setTimeout(limpeza, 120_000).unref()
 
