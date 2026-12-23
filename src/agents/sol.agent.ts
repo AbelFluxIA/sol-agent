@@ -934,7 +934,7 @@ function anotarDaLista(texto: string, lista: LugarAchado[], deOnde: string, cida
     const semLink = linha.replace(/\[([^\]]{1,60})\]\((https?:\/\/[^)\s]+)\)/g, '$1').replace(/\[?\s*https?:\/\/[^\s\]]+\s*\]?/g, '')
       .replace(/\s*\((?:a\s+)?(?:cerca de\s+)?\d+[.,]?\d*\s*(?:m|km|metros|min)\b[^)]*\)/gi, '').trimEnd()
     // "*Nome* É um café..." (sem dois-pontos depois do nome) vira "*Nome*: é um café..."
-    const pontuada = semLink.replace(/^(\s*(?:[•·\-*–—▪◦]|\d{1,2}[.)])\s+\*{1,2}[^*\n]+\*{1,2})\s+(\p{Lu})(?=\p{Ll}*\s)/u, (_t, a: string, b: string) => `${a}: ${b.toLowerCase()}`).replace(/[.\s]+$/, '')
+    const pontuada = semLink.replace(/^(\s*(?:[•·\-*–—▪◦]|\d{1,2}[.)])\s+\*{1,2}[^*\n]+\*{1,2})\s+(\p{Lu})(?=\p{Ll}*\s)/u, (_t, a: string, b: string) => `${a}: ${b.toLowerCase()}`).replace(/[(\[]\s*[)\]]/g, '').replace(/[.\s(\[–—-]+$/, '')
     saida.push({ metros: lugar.metros, linha: `${pontuada} (${distanciaEscrita(lugar.metros, deOnde)}) ${linkDoMapa(lugar.nome, cidade)}` })
   }
   // Os lugares aparecem do mais perto para o mais longe, nas mesmas posições em que a IA os pôs
