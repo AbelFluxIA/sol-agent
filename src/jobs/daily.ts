@@ -3,6 +3,7 @@ import { sendWithTyping, sendHuman } from '../services/whatsapp.service'
 import { buildPreTripMessage, buildPostTripSurveyMessage } from '../prompts/sol.prompts'
 import { log } from '../logger'
 import { enviarAvisosPendentes } from '../services/avisos.service'
+import { desativarLinksVencidos } from '../services/link-privado.service'
 
 // Frases de ping — variadas para não repetir sempre a mesma
 const INACTIVITY_PINGS = [
@@ -47,6 +48,13 @@ async function jobDeactivateCompanions() {
   if (count > 0) {
     log.info('companions desativados (viagem encerrada)', { data: { count } })
   }
+}
+
+// Links privados de roteiro que passaram do prazo (3 dias depois do fim da viagem, D-556). Eles já não abrem
+// desde o fim do prazo (a conferência é feita a cada abertura); aqui fica registrada a data da desativação.
+async function jobLinksVencidos() {
+  const n = await desativarLinksVencidos()
+  if (n > 0) log.info('links privados de roteiro vencidos desativados', { step: 'v2-rpu', data: { n } })
 }
 
 async function jobPreTripChecklist() {
@@ -126,6 +134,8 @@ export function startAvisosDaGuia() {
 export function startDailyJobs() {
   // 3h da manhã: desativa companions de quem já voltou
   scheduleDailyAt(3, 0, 'deactivate-companions', jobDeactivateCompanions)
+  // 3h10: links privados de roteiro que passaram do prazo
+  scheduleDailyAt(3, 10, 'links-vencidos', jobLinksVencidos)
   // 8h da manhã: envia checklist para quem chega amanhã
   scheduleDailyAt(8, 0, 'pre-trip-checklist', jobPreTripChecklist)
   // 10h da manhã: survey pós-viagem para quem voltou ontem

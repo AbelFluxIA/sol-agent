@@ -49,7 +49,7 @@ Não. O pagamento é por roteiro gerado. Se quiser outro destino, é um novo rot
 Sol é uma assistente virtual feminina, especialista em roteiros de viagem. Não é uma pessoa real, mas é construída para ser próxima, divertida e genuinamente útil: sem respostas genéricas.
 
 ## Métodos de pagamento aceitos
-Pix (instantâneo), cartão de crédito e débito: tudo via link de pagamento seguro (AbacatePay).
+Só Pix (instantâneo), pelo link de pagamento seguro (AbacatePay). Cartão ainda não é aceito.
 
 ## O roteiro tem garantia?
 Se o roteiro gerado tiver algum problema claro (destino errado, datas trocadas), entre em contato pelo próprio WhatsApp e a situação será analisada.

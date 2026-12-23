@@ -133,6 +133,8 @@ export async function eventosDaCidade(cidade: string, de: string, ate: string, p
   } catch { /* sem cache: busca */ }
 
   const ufDestino = await ufDoDestino(cidade)
+  // Período longo (os 15 dias da lista de eventos, D-553) pede mais eventos que um dia ou uma semana
+  const maximo = (Date.parse(ate) - Date.parse(de)) / 86_400_000 > 7 ? 12 : 8
   const ehEstado = !!estadoComoDestino(cidade)
   const onde = ehEstado ? `no estado ${nomeDoEstado(ufDestino)} (${ufDestino}), Brasil` : ufDestino && !siglaDeEstado(cidade.match(/\s[-,]\s*([^-,]+)\s*$/)?.[1]) ? `em ${cidade} - ${ufDestino}` : `em ${cidade}`
   const prompt = `Use o Google Search para listar eventos REAIS e CONFIRMADOS ${onde} entre ${de} e ${ate} (datas no formato AAAA-MM-DD).
@@ -141,7 +143,7 @@ Regras:
 - Só eventos com data dentro do período e com página de origem (site oficial, prefeitura, casa de shows, venda de ingressos ou imprensa). Sem fonte, não liste.
 - Só eventos que acontecem ${ehEstado ? 'dentro desse estado' : 'nessa cidade'}. Não liste evento de outra cidade ou de outro estado, mesmo que o nome do lugar seja parecido${ufDestino ? ` (o estado é ${nomeDoEstado(ufDestino)}, sigla ${ufDestino})` : ''}.
 - Não invente. Se não achar nada confirmado, responda [].
-- No máximo 8, os mais relevantes para quem visita a cidade. Resumo com até 100 caracteres.
+- No máximo ${maximo}, os mais relevantes para quem visita a cidade, espalhados pelo período. Resumo com até 100 caracteres.
 Responda SOMENTE com um array JSON, sem texto antes ou depois:
 [{"titulo":"...","data":"AAAA-MM-DD","hora":"HH:MM","local":"nome do lugar","cidade":"cidade onde acontece","uf":"sigla do estado, se for no Brasil","tipo":"show|feira|congresso|negócios|festa|esporte|exposição|gastronomia|cultura","resumo":"até 140 caracteres","preco":"Grátis ou faixa de preço, se souber","fonte":"https://..."}]`
 
@@ -173,7 +175,7 @@ Responda SOMENTE com um array JSON, sem texto antes ou depois:
         return { titulo, data, hora: /^\d{2}:\d{2}$/.test(String(e?.hora ?? '')) ? e.hora : undefined, local: txt(e?.local, 120), cidade: txt(e?.cidade, 80), tipo: txt(e?.tipo, 30), resumo: txt(e?.resumo, 200), preco: txt(e?.preco, 60), fonte }
       })
       .filter((e): e is Evento => !!e)
-      .slice(0, 10)
+      .slice(0, maximo + 2)
     // A busca do Google às vezes devolve um endereço de passagem (vertexaisearch...), que vence em
     // poucos dias: troca pelo endereço de verdade da fonte. Se não der para descobrir, o evento sai.
     const eventosComFonteBruta = (await Promise.all(eventos.map(async (e) => {
@@ -199,11 +201,13 @@ Responda SOMENTE com um array JSON, sem texto antes ou depois:
   }
 }
 
-// ─── Próximos 7 dias (widget da tela inicial e tela "Eventos próximos" do app) ──────────────
-// Janela fixa de hoje a hoje+6 (horário de Brasília): assim a busca de uma cidade serve para todo
-// mundo o dia inteiro. Quem chama diz se ainda pode disparar uma busca nova (limite por pessoa);
-// lista já guardada sai sempre, sem gastar o limite.
+// ─── Próximos 15 dias (tela "Eventos próximos" do app e widget da tela inicial) ─────────────
+// Janela fixa de hoje a hoje+14 (horário de Brasília; D-553 unificou as listas de eventos em 15 dias):
+// assim a busca de uma cidade serve para todo mundo o dia inteiro. O widget usa só os 7 primeiros dias
+// (RA-WID-09), filtrados no aparelho. Quem chama diz se ainda pode disparar uma busca nova (limite por
+// pessoa); lista já guardada sai sempre, sem gastar o limite.
 export interface EventoProximo extends Evento { id: string }
+export const DIAS_DOS_EVENTOS = 15
 
 const hojeBR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
 const somarDias = (dia: string, n: number) => {
@@ -230,7 +234,7 @@ const buscasEmAndamento = new Map<string, Promise<Evento[]>>()
 
 export async function eventosProximos(cidade: string, phone: string, podeBuscar: () => boolean): Promise<{ cidade: string; de: string; ate: string; eventos: EventoProximo[] }> {
   const de = hojeBR()
-  const ate = somarDias(de, 6)
+  const ate = somarDias(de, DIAS_DOS_EVENTOS - 1)
   let lista = await guardados(cidade, de, ate)
   if (!lista) {
     const chave = `${normalizar(cidade)}|${de}`

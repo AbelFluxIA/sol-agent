@@ -669,7 +669,7 @@ router.post('/api/app/avisos/lido', clientAuthMiddleware, async (req: Request, r
 })
 
 // ─── GET /api/app/eventos-proximos ───────────────────────────────────────────
-// Eventos dos próximos 7 dias numa cidade, com a fonte de cada um. Usado pelo widget da tela inicial
+// Eventos dos próximos 15 dias numa cidade (D-553), com a fonte de cada um. Usado pelo widget da tela inicial
 // (até 2 eventos) e pela tela "Eventos próximos" do app. A busca de uma cidade serve para todo mundo
 // por 24 horas; cada pessoa só dispara poucas buscas novas por dia. Conta de menor não recebe eventos
 // (a Sol ainda não sabe a classificação etária de cada evento).
@@ -1192,7 +1192,7 @@ const PEDIDO_CAMPOS = ['destino', 'chegada', 'saida', 'horaChegada', 'horaVolta'
 const visao = (p: any) => ({
   ref: p.ref, tipo: p.tipo, dias: p.dias, valorCentavos: p.valor_centavos, status: p.status,
   brCode: p.status === 'pago' ? null : p.br_code, qr: p.status === 'pago' ? null : p.qr_base64,
-  expiraEm: p.expira_em?.toISOString() ?? null, cartaoUrl: p.checkout_url,
+  expiraEm: p.expira_em?.toISOString() ?? null, cartaoUrl: null, // sem cartão (D-554)
 })
 
 router.get('/api/app/precos', clientAuthMiddleware, (_req: Request, res: Response) => {
@@ -1252,7 +1252,7 @@ router.get('/api/app/pagamento/:ref', clientAuthMiddleware, async (req: Request,
   }
 })
 
-// Novo QR Code (o anterior venceu) ou link para pagar com cartão
+// Novo QR Code (o anterior venceu). "cartao" ficou só para apps antigos: responde que o pagamento é pelo Pix (D-554)
 router.post('/api/app/pagamento/:ref/:acao', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
   try {
@@ -1262,7 +1262,8 @@ router.post('/api/app/pagamento/:ref/:acao', clientAuthMiddleware, async (req: R
     if (req.params.acao === 'pix') { res.json(visao(await gerarPix(p.ref))); return }
     if (req.params.acao === 'cartao') {
       const url = await gerarCheckout(p.ref, true)
-      if (!url) { res.status(409).json({ error: 'Pagamento com cartão ainda não está disponível. Use o Pix.' }); return }
+      // Cartão digitado não entra no lançamento (D-554): o app novo nem mostra o botão; o antigo recebe este aviso
+      if (!url) { res.status(409).json({ error: 'Por enquanto o pagamento é só pelo Pix.' }); return }
       res.json(visao((await lerPagamento(p.ref))!)); return
     }
     res.status(400).json({ error: 'Ação inválida' })
@@ -1390,6 +1391,7 @@ router.post('/api/app/v2/roteiro/link-privado', clientAuthMiddleware, exigirV2, 
     const barreira = await barreiraDeConta(phone)
     if (barreira) { res.status(403).json({ error: barreira }); return }
     const link = typeof req.body?.itineraryId === 'string' ? await gerarLinkPrivado(phone, req.body.itineraryId.slice(0, 60)) : null
+    if (link === 'vencido') { res.status(409).json({ error: 'Esta viagem terminou há mais de 3 dias. O link de envio vale até 3 dias depois do fim da viagem.', motivo: 'vencido' }); return }
     if (!link) { res.status(404).json({ error: 'Roteiro não encontrado ou ainda não está pronto.' }); return }
     res.json({ ok: true, link })
   } catch (err) { log.error('erro ao gerar link privado', err, { phone, step: 'v2-rpu' }); res.status(500).json({ error: 'Não consegui gerar o link agora' }) }
@@ -1761,7 +1763,7 @@ router.get('/api/app/publico/p/:codigo', limitar('rpu-privado', 120, 60_000), as
     const r = await roteiroPorLinkPrivado(codigo)
     res.set('X-Robots-Tag', 'noindex, nofollow').set('Cache-Control', 'no-store')
     if (!r) { res.status(404).json({ error: 'Roteiro não encontrado' }); return }
-    if (r === 'desativado') { res.status(410).json({ error: 'Este roteiro não está mais disponível' }); return }
+    if (r === 'desativado' || r === 'vencido') { res.status(410).json({ error: 'Este roteiro não está mais disponível', motivo: r }); return }
     if (!ehODono(req, r.dono) && !excedeu(`rpu-p-visto:${codigo}`, String(ip || 'ip'), 1, 86_400_000) && !excedeu(`rpu-p-via:${codigo}`, String(via || 'via'), 200, 3600_000)) void contarAberturaPrivada(codigo)
     const alertas = await alertasUrgentesDaCidade(r.destino).catch(() => [])
     const { dono: _dono, ...publico } = r

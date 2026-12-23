@@ -1,7 +1,7 @@
 // Pagamentos pela AbacatePay (API v2), uma cobrança por compra.
-// - No app: Pix direto na tela (QR Code + copia e cola), sem formulário. Cartão abre o
-//   checkout da AbacatePay.
-// - No WhatsApp: a Sol manda o link do checkout daquela pessoa.
+// - No app: Pix direto na tela (QR Code + copia e cola), sem formulário.
+// - No WhatsApp: a Sol manda o link do checkout daquela pessoa (só Pix).
+// - Cartão digitado não entra no lançamento (D-554); Google Pay e Apple Pay ainda em aberto.
 // - Cada cobrança leva a nossa referência (ref). O aviso de pagamento (webhook) volta com
 //   ela e o servidor libera exatamente o que foi comprado.
 // Preços vêm de config.regras (RA-PAG-06). Tabela: sol_pagamentos.
@@ -99,7 +99,7 @@ export async function gerarPix(ref: string): Promise<Pagamento> {
   return (await lerPagamento(ref))!
 }
 
-// Produtos do checkout (cartão): criados uma vez na loja, com o preço atual
+// Produtos do checkout (link de pagamento do WhatsApp): criados uma vez na loja, com o preço atual
 const produtosProntos = new Set<string>()
 async function garantirProduto(tipo: TipoCompra): Promise<string> {
   const { externalId, nome } = PRODUTO[tipo]
@@ -116,31 +116,19 @@ async function garantirProduto(tipo: TipoCompra): Promise<string> {
   return id
 }
 
-// Checkout da AbacatePay (Pix e cartão): usado pelo botão "cartão" do app e pelo link do WhatsApp
-// Com soCartaoDisponivel=true (botão "cartão" do app), devolve null se a loja não aceita cartão.
-let lojaAceitaCartao = true
+// Checkout da AbacatePay: usado pelo link do WhatsApp. Só Pix: o cartão digitado não entra no lançamento
+// (D-554, 22/12/2026); volta numa versão futura. O parâmetro soCartaoDisponivel fica por compatibilidade:
+// com ele, a resposta é sempre null (o app não oferece mais o cartão; app antigo recebe "use o Pix").
 export async function gerarCheckout(ref: string, soCartaoDisponivel = false): Promise<string | null> {
+  if (soCartaoDisponivel) return null
   const p = await lerPagamento(ref)
   if (!p) throw new Error('pagamento não encontrado')
-  if (p.checkout_url && lojaAceitaCartao) return p.checkout_url
-  if (!lojaAceitaCartao && soCartaoDisponivel) return null
   if (p.checkout_url) return p.checkout_url
   const produto = await garantirProduto(p.tipo)
   const volta = `${config.appPublicUrl}/app/pagar/${ref}`
-  const criar = (methods: string[]) => axios.post(`${API}/checkouts/create`, {
-    items: [{ id: produto, quantity: p.dias }], methods, externalId: ref, metadata: { ref }, returnUrl: volta, completionUrl: volta,
+  const { data } = await axios.post(`${API}/checkouts/create`, {
+    items: [{ id: produto, quantity: p.dias }], methods: ['PIX'], externalId: ref, metadata: { ref }, returnUrl: volta, completionUrl: volta,
   }, { headers: cab(), timeout: 20000 })
-  let data: any
-  try {
-    data = (await criar(lojaAceitaCartao ? ['PIX', 'CARD'] : ['PIX'])).data
-  } catch (err: any) {
-    // Loja sem cartão habilitado na AbacatePay: o link sai só com Pix
-    if (!/CARD is not available/i.test(String(err?.response?.data?.error))) throw err
-    lojaAceitaCartao = false
-    log.warn('cartão não habilitado na AbacatePay: checkout só com Pix', { step: 'pagamento' })
-    if (soCartaoDisponivel) return null
-    data = (await criar(['PIX'])).data
-  }
   const d = data?.data
   if (!d?.url) throw new Error(`AbacatePay não devolveu o checkout: ${JSON.stringify(data?.error ?? data).slice(0, 200)}`)
   await prisma.$executeRaw`update public.sol_pagamentos set checkout_id = ${d.id}, checkout_url = ${d.url} where ref = ${ref}`
