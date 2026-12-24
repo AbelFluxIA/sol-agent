@@ -14,6 +14,7 @@ import { log } from '../logger'
 import { placeId, fotosLigadas } from './fotos-lugar.service'
 import { perguntarAoGemini } from './gemini'
 import { lerParadas, ehLogistica, ehGenerico, minutos, duracaoMin, trajetoMin, ajustarHorarios, acertarCabecalho, chaveDeNome, tirarRefeicoesSeguidas, type Parada } from './roteiro-texto'
+import { FOLGA_ANTES_DO_TRABALHO, type JanelaDeTrabalho } from './trabalho-viagem'
 
 const API = 'https://places.googleapis.com/v1'
 type Estado = 'ok' | 'nao-encontrado' | 'fechado' | 'fechado-no-horario' | 'mal-avaliado' | 'sem-dados' | 'generico' | 'repetido' | 'caro' | 'imperdivel' | 'longe' | 'interesse'
@@ -558,7 +559,7 @@ export interface ResultadoConferencia { texto: string; paradas: number; ok: numb
 // que acaba antes da noite sem jantar (menos o último, que tem a volta). Acontece quando a IA planeja
 // pouco ou quando uma parada fechada é retirada. Pede à IA um lugar para cada vazio; quem entra aqui é
 // conferido no Google Maps logo depois, e o que reprovar sai de novo.
-async function preencherVazios(texto: string, o: { destino: string; datas: string[]; perfil: string; phone?: string; itineraryId?: string; saidaMin?: number | null; chegadaMin?: number | null }, evitar: string[] = [], comidaNoMapa: Set<string> = new Set()): Promise<{ texto: string; novas: string[] }> {
+async function preencherVazios(texto: string, o: { destino: string; datas: string[]; perfil: string; phone?: string; itineraryId?: string; saidaMin?: number | null; chegadaMin?: number | null; trabalho?: (JanelaDeTrabalho | null)[] | null }, evitar: string[] = [], comidaNoMapa: Set<string> = new Set()): Promise<{ texto: string; novas: string[] }> {
   const { linhas, paradas, dias } = lerParadas(texto)
   interface Vazio { depoisDe: Parada; antesDe: Parada | null; hora: number; ate: number | null; jantar: boolean; almoco?: boolean; antesDaPrimeira?: boolean }
   const vazios: Vazio[] = []
@@ -605,6 +606,14 @@ async function preencherVazios(texto: string, o: { destino: string; datas: strin
       const ateTarde = Math.min(18 * 60 + 30, limite - 60)
       if (f <= 15 * 60 + 30 && ateTarde - f >= 120 && !doDia.some(p => (minutos(p.hora) ?? 0) >= 18 * 60)) vazios.push({ depoisDe: ultima, antesDe: null, hora: quinze(f + 20), ate: ateTarde, jantar: false })
       if (!temJantar && limite >= 21 * 60) vazios.push({ depoisDe: ultima, antesDe: null, hora: Math.max(19 * 60 + 30, quinze(f + 20)), ate: null, jantar: true })
+    }
+  }
+  // Viagem a trabalho (RA-ROT-29): no dia de trabalho, "manhã vazia" e "dia sem almoço" são o esperado.
+  // Nada é encaixado em cima do horário de trabalho (o jantar depois do trabalho continua podendo entrar).
+  if (o.trabalho) {
+    for (let k = vazios.length - 1; k >= 0; k--) {
+      const j = o.trabalho[vazios[k].depoisDe.dia]
+      if (j && vazios[k].hora < j.fim && (vazios[k].ate ?? vazios[k].hora + 60) > j.inicio - FOLGA_ANTES_DO_TRABALHO) vazios.splice(k, 1)
     }
   }
   if (!vazios.length) return { texto, novas: [] }
@@ -668,7 +677,7 @@ Sem comentários antes ou depois.`
 // Nunca derruba a geração: se o Google falhar, devolve o texto como veio.
 // soDia: confere só as paradas de um dia (usado depois de trocar uma atividade).
 // partida: posição do celular na hora do pedido; hospedagem: nome do hotel ou bairro (achado no mapa aqui).
-export async function conferirRoteiro(texto: string, o: { destino: string; datas: string[]; centro: Ponto | null; perfil: string; phone?: string; itineraryId?: string; soDia?: number; partida?: Ponto | null; hospedagem?: string | null; chegadaMin?: number | null; saidaMin?: number | null; modoDeAndar?: ModoDeAndar; pedidos?: string[] }): Promise<ResultadoConferencia> {
+export async function conferirRoteiro(texto: string, o: { destino: string; datas: string[]; centro: Ponto | null; perfil: string; phone?: string; itineraryId?: string; soDia?: number; partida?: Ponto | null; hospedagem?: string | null; chegadaMin?: number | null; saidaMin?: number | null; modoDeAndar?: ModoDeAndar; pedidos?: string[]; trabalho?: (JanelaDeTrabalho | null)[] | null }): Promise<ResultadoConferencia> {
   const vazio = { texto, paradas: 0, ok: 0, trocadas: 0, semConferir: 0, consultas: 0 }
   // No modo de teste de carga o Google é simulado: não há o que conferir
   if (!fotosLigadas() || process.env.ROTEIRO_SEM_CONFERENCIA === 'true' || process.env.MODO_CARGA === '1') return vazio

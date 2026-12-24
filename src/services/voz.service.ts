@@ -32,6 +32,15 @@ export function vozLigadaPara(phone: string): boolean {
   return config.voz.ligadaPara === 'todos' || ehDaEquipe(phone)
 }
 
+// Som da Sol ao chegar mensagem na conversa do app (RA-SOL-14, D-587). SOM_DA_SOL: "equipe" (padrão), "todos"
+// ou "desligado". O arquivo de som que existe ainda é rascunho: por isso só a equipe ouve e vê o interruptor.
+// Com o som final pronto, abrir para todo mundo é trocar para SOM_DA_SOL=todos (app antigo ignora o campo).
+export function somDaSolPara(phone: string): boolean {
+  const quem = (process.env.SOM_DA_SOL || 'equipe').trim().toLowerCase()
+  if (quem === 'desligado') return false
+  return quem === 'todos' || ehDaEquipe(phone)
+}
+
 export async function usoDaVoz(phone: string, periodo: PeriodoDaVoz, agora = new Date()): Promise<number> {
   const hoje = hojeBR(agora)
   const desde = periodo === 'dia' ? hoje : `${hoje.slice(0, 8)}01`

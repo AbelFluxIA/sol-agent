@@ -22,8 +22,9 @@ import { guiaLiberadaAte, darGuiaLiberada } from '../services/guia-liberada.serv
 import { Readable } from 'stream'
 import { fotoOriginal, type TipoDePagina } from '../services/foto-publica.service'
 import { cortar } from '../services/texto-seguro'
-import { situacaoDaVoz, vozLigadaPara } from '../services/voz.service'
+import { situacaoDaVoz, somDaSolPara, vozLigadaPara } from '../services/voz.service'
 import { lerLink, lerVideo, videoOcupado, lugarIdentificado, lugaresConfirmados, nomeDeLugar, type Leitura } from '../services/importar.service'
+import { lerTrabalhoDoPedido } from '../services/trabalho-viagem'
 import { albumComLinks, criarLinkDaViagem, desativarLinkDaViagem, viagemPublica } from '../services/viagem-link.service'
 import { criarPedido, textoDoPedido, gerarCodigo, conferirCodigoDetalhado, telefoneDoPedido, pedidoExiste, finalidadeDoPedido, bloqueadoAte } from '../services/login.service'
 import { recomendarDestinos, cidadeDaPosicao } from '../services/sugestoes.service'
@@ -318,6 +319,8 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       v2: veV2(phone),
       // Conversa por voz (V2 · VOZ): o botão aparece; o tempo que sobra vem de GET /api/app/voz
       voz: vozLigadaPara(phone),
+      // Som da Sol ao chegar mensagem na conversa (RA-SOL-14): por enquanto só a equipe (SOM_DA_SOL)
+      somDaSol: somDaSolPara(phone),
       // Só para a equipe: recursos desbloqueados (sem limite e sem pagamento) e recursos da V2 visíveis
       equipe: ehAdmin(phone) ? { desbloqueado: estaDesbloqueado(phone), v2: veV2(phone) } : undefined,
       // Roteiros gerados nesta semana (RA-ROT-01) e cadastro/aceites do app
@@ -919,6 +922,11 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
   const limiteFuturo = new Date(Date.now() + 730 * 86400000).toISOString().slice(0, 10)
   if (b.chegada > limiteFuturo) { res.status(400).json({ error: 'A data está longe demais. Escolha uma viagem nos próximos 2 anos.' }); return }
   if (b.chegada === b.saida && hora.test(b.horaChegada) && hora.test(b.horaVolta) && b.horaVolta <= b.horaChegada) { res.status(400).json({ error: 'No mesmo dia, a hora da volta precisa ser depois da hora da chegada.' }); return }
+  // RA-ROT-29 (viagem a trabalho): "motivo: negocios" com o horário de trabalho e os dias sem trabalho. São campos
+  // opcionais: sem eles (versões antigas do app, viagem de lazer) ou fora do formato esperado, o pedido segue como sempre.
+  // Só é recusado o horário que a pessoa informou e não serve (hora inválida, ou terminar antes de começar).
+  const trabalho = lerTrabalhoDoPedido(b.motivo, b.trabalho, b.chegada, b.saida)
+  if (trabalho === 'invalido') { res.status(400).json({ error: 'Confira o horário de trabalho: a hora de terminar precisa ser depois da hora de começar.' }); return }
   // Termos aceitos e maioridade valem no servidor, não só na tela (uma falha de carregamento do perfil deixava passar)
   const barreira = await barreiraDeConta(phone)
   if (barreira) { res.status(403).json({ error: barreira }); return }
@@ -971,6 +979,7 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
       ? { lat: Number(b.partida.lat), lng: Number(b.partida.lng) } : undefined,
     paradasDoModelo: importacao ? importacao.lugares : modelo.length ? modelo : undefined,
     importadoDe: importacao?.origem,
+    ...(trabalho ? { motivo: 'negocios', trabalho: { inicio: trabalho.inicio, fim: trabalho.fim, diasLivres: trabalho.diasLivres } } : {}),
   }
   try {
     const antes = (await listItineraries(phone)).length
@@ -1221,7 +1230,7 @@ router.post('/api/app/publico/exclusao/confirmar', limitar('exclusao-confirmar-i
 
 // ─── Pagamentos (AbacatePay v2) ──────────────────────────────────────────────
 // Cria a compra e já devolve o Pix (QR Code e copia e cola) para pagar na própria tela.
-const PEDIDO_CAMPOS = ['destino', 'chegada', 'saida', 'horaChegada', 'horaVolta', 'quemVai', 'adultos', 'criancas', 'pet', 'tipos', 'custos', 'hospedagem', 'origem', 'transporte', 'partida']
+const PEDIDO_CAMPOS = ['destino', 'chegada', 'saida', 'horaChegada', 'horaVolta', 'quemVai', 'adultos', 'criancas', 'pet', 'tipos', 'custos', 'hospedagem', 'origem', 'transporte', 'partida', 'motivo', 'trabalho']
 const visao = (p: any) => ({
   ref: p.ref, tipo: p.tipo, dias: p.dias, valorCentavos: p.valor_centavos, status: p.status,
   brCode: p.status === 'pago' ? null : p.br_code, qr: p.status === 'pago' ? null : p.qr_base64,
@@ -1913,7 +1922,7 @@ router.get('/api/app/album', clientAuthMiddleware, async (req: Request, res: Res
 })
 
 // ─── Link por viagem (RA-FOT-05) ─────────────────────────────────────────────
-// Cada link abre as fotos de UMA viagem, vale 7 dias e o dono pode desligar.
+// Cada link abre as fotos de UMA viagem, vale 30 dias e o dono pode desligar.
 router.post('/api/app/viagem/link', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
   const { inicio, itineraryId } = req.body ?? {}

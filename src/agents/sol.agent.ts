@@ -36,6 +36,7 @@ import { lerLugar, podeConsultarGoogle } from '../services/verificacao.service'
 import { lugaresPorPedido, distanciaEscrita, type LugarAchado } from '../services/perto.service'
 import { sendWithTyping, sendHuman, sendHumanComBotoes, sendCtaButton, sendInteractiveButtons, sendImage } from '../services/whatsapp.service'
 import { guardarExtras, lerExtras, montarContexto, type Transporte, type PedidosDaConversa } from '../services/roteiro-contexto.service'
+import { lerTrabalhoDoPedido, janelasDeTrabalho, tirarDoHorarioDeTrabalho } from '../services/trabalho-viagem'
 import { estaDesbloqueado } from '../services/equipe-estado'
 import { conferirRoteiro, reforcarNegocios, cabeNoHorarioEscrito, garantirImperdiveis, garantirInteresses } from '../services/verificacao.service'
 import { avisosParaConversa } from '../services/avisos.service'
@@ -1117,13 +1118,19 @@ export interface PedidoRoteiroApp {
   partida?: { lat: number; lng: number } // posição do celular na hora do pedido (ponto de partida sem hospedagem)
   paradasDoModelo?: string[]             // V2 (RPU): paradas do roteiro público usado como modelo
   importadoDe?: string                   // V2 (IMP): origem dos lugares importados de um link ou vídeo
+  motivo?: string                        // RA-ROT-29: "negocios" quando é viagem a trabalho (sem o campo é lazer, como sempre)
+  trabalho?: { inicio: string; fim: string; diasLivres?: string[] } // RA-ROT-29: horário de trabalho (HH:MM) e dias da viagem sem trabalho (AAAA-MM-DD)
 }
 
 export async function criarRoteiroPeloApp(phone: string, p: PedidoRoteiroApp, pago = false): Promise<string> {
   marcarCanal(phone, 'app')
   cancelGuiaReminder(phone)
   const conv = await getOrCreateConversation(phone)
-  guardarExtras(phone, { transporte: p.transporte, partida: p.partida, paradasDoModelo: p.paradasDoModelo, importadoDe: p.importadoDe })
+  // RA-ROT-29: viagem a trabalho. Lido de novo aqui porque o pedido pago chega direto da compra guardada, sem passar
+  // pela conferência da rota. Horário que não serve é ignorado (o roteiro sai como o de uma viagem comum).
+  const trabalhoLido = lerTrabalhoDoPedido(p.motivo, p.trabalho, p.chegada, p.saida)
+  const trabalho = trabalhoLido && trabalhoLido !== 'invalido' ? trabalhoLido : undefined
+  guardarExtras(phone, { transporte: p.transporte, partida: p.partida, paradasDoModelo: p.paradasDoModelo, importadoDe: p.importadoDe, ...(trabalho ? { trabalho } : {}) })
   const familia = p.quemVai === 'família'
     ? `família com ${p.adultos ?? 2} ${(p.adultos ?? 2) === 1 ? 'adulto' : 'adultos'}${p.criancas ? ` e ${p.criancas} ${p.criancas === 1 ? 'criança' : 'crianças'} (até 12 anos)` : ''}`
     : p.quemVai
@@ -1134,6 +1141,7 @@ export async function criarRoteiroPeloApp(phone: string, p: PedidoRoteiroApp, pa
     `${p.chegada}${p.horaChegada ? ` ${p.horaChegada}` : ''} a ${p.saida}${p.horaVolta ? ` ${p.horaVolta}` : ''}`,
     `${grupo} · ${tipos} · ${p.custos}`,
     p.hospedagem ? `Hospedagem: ${p.hospedagem}` : 'Sem hospedagem definida',
+    ...(trabalho ? [`Viagem a trabalho: das ${trabalho.inicio} às ${trabalho.fim}${trabalho.diasLivres.length ? ` · sem trabalho em ${trabalho.diasLivres.map(d => `${d.slice(8, 10)}/${d.slice(5, 7)}`).join(', ')}` : ''}`] : []),
   ].join('\n')
   await saveMessage(phone, 'user', resumo)
   return handleGerarRoteiro(phone, {
@@ -1212,7 +1220,7 @@ async function atenderPedidoDeRoteiro(phone: string, args: GerarRoteirArgs, chan
   if (lugaresPedidos.length || naoQuer || outros || desloca) {
     const pedidos: PedidosDaConversa = { lugares: lugaresPedidos, naoQuer: naoQuer || undefined, deslocamento: desloca, outros: outros || undefined }
     const antes = lerExtras(phone)
-    guardarExtras(phone, { transporte: antes?.transporte, partida: antes?.partida, paradasDoModelo: antes?.paradasDoModelo, importadoDe: antes?.importadoDe, pedidos })
+    guardarExtras(phone, { transporte: antes?.transporte, partida: antes?.partida, paradasDoModelo: antes?.paradasDoModelo, importadoDe: antes?.importadoDe, pedidos, ...(antes?.trabalho ? { trabalho: antes.trabalho } : {}) })
     log.info('pedidos da conversa guardados para o roteiro', { phone, step: 'roteiro-pedidos', data: { lugares: lugaresPedidos, naoQuer: naoQuer || null, deslocamento: desloca ?? null, outros: outros || null } })
   }
   // Nome do destino sem complemento inventado ("Amsterdã - NH" → "Amsterdã - Países Baixos")
@@ -1589,7 +1597,13 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
     const semDepois = cortarDepoisDaVolta(comAbertura.texto, transportMode, departureTime)
     if (semDepois.tiradas.length) semEnchimento.tiradas.push(...semDepois.tiradas.map(x => `${x}: depois da hora de voltar`))
     const comEmbarque = garantirIdaParaEmbarque(semDepois.texto, transportMode, departureTime)
-    const acertado = { texto: comEmbarque.texto, ajustes: comAbertura.ajustes }
+    // Viagem a trabalho (RA-ROT-29): nos dias de trabalho, a parada que começa dentro do horário de trabalho sai
+    // (a instrução pede; aqui é garantido). Sem horário de trabalho no pedido, janelasTrabalho é null e nada muda.
+    const janelasTrabalho = janelasDeTrabalho(contexto?.trabalho, datasDaViagem)
+    const foraDoTrabalho = janelasTrabalho ? tirarDoHorarioDeTrabalho(comEmbarque.texto, janelasTrabalho) : null
+    if (foraDoTrabalho?.tiradas.length) semEnchimento.tiradas.push(...foraDoTrabalho.tiradas.map(x => `${x}: no horário de trabalho`))
+    if (foraDoTrabalho?.diasSemSaida.length) log.warn('dia de trabalho veio só com paradas no horário de trabalho; ficou como veio', { phone, step: 'verificacao', data: { dias: foraDoTrabalho.diasSemSaida } })
+    const acertado = { texto: foraDoTrabalho ? foraDoTrabalho.texto : comEmbarque.texto, ajustes: comAbertura.ajustes }
     if (semEnchimento.tiradas.length || acertado.ajustes.length || comEmbarque.incluida) log.info('roteiro ajustado depois de gerar', { phone, step: 'verificacao', data: { tiradas: semEnchimento.tiradas, horarios: acertado.ajustes, idaParaEmbarque: comEmbarque.incluida } })
     // Viagem de negócios: garante que o horário comercial tem lugares de negócios de verdade
     const ehNegocios = /turista de neg[oó]cios/i.test(touristProfile || '')
@@ -1605,7 +1619,7 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
       : await garantirImperdiveis(comInteresses.texto, { destino: dest, datas: datasDaViagem, perfil: perfilDaPessoa, evitar: [...(pedidos?.naoQuer ? [pedidos.naoQuer] : []), ...(contexto?.naoGostou ?? []), ...(contexto?.jaFeitos ?? []), ...(latestIt?.visitedNotes ? latestIt.visitedNotes.split('\n') : [])], phone, itineraryId: latestIt?.id })
           .catch(() => ({ texto: comInteresses.texto, lista: [] as string[], incluido: null as string | null }))
     const conferido = await log.timed(phone, 'conferencia-google', () =>
-      conferirRoteiro(postais.texto, { destino: dest, datas: datasDaViagem, centro, perfil: `${touristProfile || 'Turista geral'}, ${groupType || 'solo'}`, phone, itineraryId: latestIt?.id, partida: lerExtras(phone)?.partida ?? null, hospedagem, chegadaMin, modoDeAndar: pedidos?.deslocamento ?? null, pedidos: pedidos?.lugares ?? [], saidaMin: departureTime ? minutosDaHora(departureTime) : (transportMode === 'local' || !transportMode ? 22 * 60 : null) })
+      conferirRoteiro(postais.texto, { destino: dest, datas: datasDaViagem, centro, perfil: `${touristProfile || 'Turista geral'}, ${groupType || 'solo'}`, phone, itineraryId: latestIt?.id, partida: lerExtras(phone)?.partida ?? null, hospedagem, chegadaMin, modoDeAndar: pedidos?.deslocamento ?? null, pedidos: pedidos?.lugares ?? [], saidaMin: departureTime ? minutosDaHora(departureTime) : (transportMode === 'local' || !transportMode ? 22 * 60 : null), trabalho: janelasTrabalho })
     )
     // Por último (os trajetos já são os reais): o tempo no local não pode atropelar a próxima parada
     // Os reparos podem ter mudado horários: o dia volta para a ordem de hora e o período do cabeçalho acompanha
@@ -1626,10 +1640,14 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
     if (tempos.ajustes.length) log.info('tempos no local encurtados para caber', { phone, step: 'verificacao', data: { ajustes: tempos.ajustes } })
     // Trava de segurança: os ajustes nunca podem mudar o número de dias. Se mudou (bloco da IA fora do
     // formato), vale o texto de antes da conferência, que tem a estrutura certa.
+    // Viagem a trabalho: a conferência e os reparos podem ter devolvido parada para dentro do horário de trabalho: sai de novo
+    const foraDoTrabalhoNoFim = janelasTrabalho ? tirarDoHorarioDeTrabalho(tempos.texto, janelasTrabalho) : null
+    const textoFinal = foraDoTrabalhoNoFim?.tiradas.length ? acertarReferenciasDeTrajeto(foraDoTrabalhoNoFim.texto).texto : tempos.texto
+    if (foraDoTrabalhoNoFim && (foraDoTrabalhoNoFim.tiradas.length || foraDoTrabalhoNoFim.diasSemSaida.length)) log.info('viagem a trabalho: paradas no horário de trabalho depois da conferência', { phone, step: 'verificacao', data: { tiradas: foraDoTrabalhoNoFim.tiradas, diasQueFicaramComoVieram: foraDoTrabalhoNoFim.diasSemSaida } })
     const diasEsperados = lerParadasDoTexto(textoBruto).dias
-    const estruturaOk = lerParadasDoTexto(tempos.texto).dias === diasEsperados
+    const estruturaOk = lerParadasDoTexto(textoFinal).dias === diasEsperados
     if (!estruturaOk) log.error('ajustes mudaram o número de dias do roteiro; usando o texto anterior à conferência', new Error('estrutura do roteiro'), { phone, step: 'verificacao', data: { esperados: diasEsperados, vieram: lerParadasDoTexto(tempos.texto).dias } })
-    const itineraryText = estruturaOk ? tempos.texto : acertado.texto
+    const itineraryText = estruturaOk ? textoFinal : acertado.texto
     // O que a pessoa pediu na conversa entrou? O que faltar fica registrado e é dito a ela, sem esconder
     const pedidosFaltando = pedidos?.lugares.length ? pedidosQueFaltam(itineraryText, pedidos.lugares) : []
     if (pedidos) log.info('pedidos da conversa conferidos no roteiro', { phone, step: 'roteiro-pedidos', data: { pedidos: pedidos.lugares, faltando: pedidosFaltando, naoQuer: pedidos.naoQuer ?? null } })
@@ -1652,6 +1670,8 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
         conferencia: { paradas: conferido.paradas, ok: conferido.ok, trocadas: conferido.trocadas, reprovadas: conferido.reprovadas ?? [] },
         ajustes: { tiradas: [...semEnchimento.tiradas, ...semEspremidas.tiradas.map(x => `${x}: espremida entre duas paradas`), ...semRepetida.tiradas.map(x => `${x}: segunda refeição seguida`)], horarios: acertado.ajustes, tempos: tempos.ajustes },
         pedidosDaConversa: pedidos ? { ...pedidos, faltando: pedidosFaltando } : null,
+        // RA-ROT-29: só existe em viagem a trabalho (sem isso a chave nem é gravada)
+        trabalho: contexto?.trabalho && janelasTrabalho ? { inicio: contexto.trabalho.inicio, fim: contexto.trabalho.fim, diasLivres: contexto.trabalho.diasLivres, diasDeTrabalho: janelasTrabalho.filter(Boolean).length, tiradasDepoisDaConferencia: foraDoTrabalhoNoFim?.tiradas ?? [] } : undefined,
         agoraNoDestino: { data: agoraLa.data, minutos: agoraLa.minutos, fuso: agoraLa.fuso },
       }
       await prisma.$executeRaw`update public."Itinerary" set configuracao = ${JSON.stringify(configuracao)}::jsonb where id = ${latestIt.id}`

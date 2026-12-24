@@ -11,6 +11,7 @@ import type { ContextoRoteiro } from '../services/roteiro-contexto.service'
 import { lerParadas, limparIntroducao } from '../services/roteiro-texto'
 import { getDaysOfWeek } from '../services/weather.service'
 import { logApiUsage } from '../services/usage.service'
+import { janelasDeTrabalho, pedidoDoDiaDeTrabalho } from '../services/trabalho-viagem'
 
 const openai = new OpenAI({ apiKey: config.openai.apiKey })
 
@@ -111,6 +112,28 @@ export async function generateItineraryText(params: GenerateItineraryParams): Pr
   // Quantas datas o roteiro precisa cobrir (chegada e volta contam)
   const datasEsperadas = Math.max(1, Math.min(16, Math.round((Date.parse(`${departureDate}T12:00:00Z`) - Date.parse(`${arrivalDate}T12:00:00Z`)) / 86400000) + 1) || 1)
   const hasMonday = daysOfWeek.includes('Segunda')
+
+  // Viagem a trabalho (RA-ROT-29): o horário de trabalho de cada data do roteiro. Sem isso no pedido fica null
+  // e nada muda (nem o texto enviado à IA, nem a conferência do roteiro que volta).
+  const datasDoRoteiro: string[] = []
+  if (contexto?.trabalho) {
+    const primeira = Date.parse(`${arrivalDate}T12:00:00Z`)
+    if (Number.isFinite(primeira)) for (let i = 0; i < datasEsperadas; i++) datasDoRoteiro.push(new Date(primeira + i * 86400000).toISOString().slice(0, 10))
+  }
+  const janelasTrabalho = contexto?.trabalho ? janelasDeTrabalho(contexto.trabalho, datasDoRoteiro) : null
+  const diasDeTrabalho = janelasTrabalho ? janelasTrabalho.filter(Boolean).length : 0
+  const trabalhoSection = janelasTrabalho
+    ? `⚠️ VIAGEM A TRABALHO (informado pela pessoa no pedido): em parte dos dias ela trabalha e só passeia no horário livre. O que vale para cada dia:
+${janelasTrabalho.map((j, i) => `- DIA ${i + 1}, ${datasDoRoteiro[i]} (${daysOfWeek[i] ?? ''}): ${j ? pedidoDoDiaDeTrabalho(j) : 'DIA LIVRE, sem trabalho: roteiro completo normal, como em qualquer viagem.'}`).join('\n')}
+Regras dos dias de TRABALHO (valem MAIS que "dia cheio tem de 4 a 6 paradas", que o almoço e o jantar obrigatórios, que os cartões-postais e que as regras de perfil):
+- A pessoa está ocupada no horário de trabalho: NENHUMA parada nesse horário, nem almoço, nem passeio, nem coworking ou café para trabalhar.
+- Fique perto do ponto de partida informado (a hospedagem), com pouco deslocamento. Sem ponto de partida, escolha paradas vizinhas entre si na região central.
+- Prefira o que funciona no horário livre: restaurante, bar, orla, praça ou rua movimentada, feira noturna, evento da lista de eventos.
+- Todo dia de trabalho continua com o cabeçalho "DIA N" e a linha da previsão do tempo, e tem pelo menos UMA parada.
+- A hora de chegada (primeiro dia) e a hora de volta (último dia) continuam valendo, mas só dentro do horário livre: num dia de trabalho, ignore "inclua o almoço" e "atividades até tal hora" das instruções de último dia. Se não sobrar o horário livre indicado acima, dê UMA sugestão curta perto da hospedagem no horário livre que existir.
+- Cartões-postais e interesses do pedido vão para os dias livres. Sem dia livre, só entra o que cabe no horário livre.
+Na introdução, diga em uma frase que nos dias de trabalho as sugestões são só para o horário livre.`
+    : ''
 
   // Instrução para o último dia, conforme o transporte de volta INFORMADO.
   // Sem transporte informado não se supõe nada (antes o padrão era avião: o roteiro
@@ -216,7 +239,7 @@ ${forceDays ? `- Dias de roteiro: ${forceDays}` : ''}
 ${hasMonday ? '⚠️ SEGUNDA-FEIRA no roteiro — use apenas locais que abrem na segunda.' : ''}
 ${/turista de neg[oó]cios/i.test(touristProfile) ? '⚠️ PERFIL DE NEGÓCIOS: nos DIAS ÚTEIS, pelo menos METADE das paradas diurnas são de negócios de verdade (coworking, hub de inovação, entidade empresarial com atendimento, café bom para trabalhar ou reunião, evento do setor confirmado). No sábado, domingo e feriado, só o que abre de verdade, e o resto do dia vai para os outros interesses do pedido.' : ''}
 ${lastDayInstruction}
-${day1StartInstruction}
+${day1StartInstruction}${trabalhoSection ? `\n${trabalhoSection}` : ''}
 ${pedidosSection}
 
 ${marineSection}
@@ -283,7 +306,8 @@ Gere o roteiro completo formatado para WhatsApp.
         text = text.replace(/[ \t]*\((?:assumindo|supondo|presumindo|considerando que)[^)\n]*\)/gi, '')
         // Roteiro incompleto (faltam dias ou quase não tem paradas) não é aceito: tenta de novo
         const { dias: diasNoTexto, paradas: paradasNoTexto } = lerParadas(text)
-        if (diasNoTexto < datasEsperadas || paradasNoTexto.length < Math.max(1, datasEsperadas)) {
+        // Viagem a trabalho: o dia de trabalho pode ter uma parada só (ou nenhuma, sem horário livre), então ele não entra na conta mínima de paradas
+        if (diasNoTexto < datasEsperadas || paradasNoTexto.length < Math.max(1, datasEsperadas - diasDeTrabalho)) {
           lastError = new Error(`roteiro incompleto: ${diasNoTexto} de ${datasEsperadas} dias, ${paradasNoTexto.length} paradas (${response.data?.candidates?.[0]?.finishReason ?? 'sem motivo'})`)
           log.warn('roteiro veio incompleto, gerando de novo', { phone, step: 'gemini-generate', durationMs: Date.now() - start, data: { model, attempt, chars: text.length, dias: diasNoTexto, esperados: datasEsperadas, fim: response.data?.candidates?.[0]?.finishReason } })
           continue
