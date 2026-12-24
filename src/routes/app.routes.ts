@@ -926,7 +926,8 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
   // Endereço no lugar da cidade (rua, hotel, CEP): a Sol acha a cidade e usa o que foi escrito como hospedagem.
   // (Em 20/12 isso recusou duas vezes o primeiro roteiro de uma cliente, que desistiu do app.)
   const resolvido = await resolverDestinoDoPedido(b.destino)
-  if (!resolvido) { res.status(400).json({ error: 'Não encontrei esse destino. Aqui vai só a cidade (ex.: "Maceió - AL"). O endereço de onde você vai ficar vai no campo da hospedagem.' }); return }
+  // RA-ROT-15: o app abre a tela de "destino sem dados" (com um destino para usar no lugar); nada é descontado
+  if (!resolvido) { res.status(400).json({ error: 'Não encontrei esse destino. Aqui vai só a cidade (ex.: "Maceió - AL"). O endereço de onde você vai ficar vai no campo da hospedagem.', motivo: 'destino_sem_dados' }); return }
   const destinoDoPedido = resolvido.destino
   const hospedagemDoDestino = resolvido.hospedagem
   if (destinoDoPedido !== b.destino.trim()) log.info('roteiro pelo app: destino veio como endereço', { phone, step: 'app-criar-roteiro', data: { cidade: destinoDoPedido, virouHospedagem: !!hospedagemDoDestino } })

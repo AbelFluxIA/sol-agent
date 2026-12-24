@@ -97,6 +97,8 @@ async function simular(url: string, metodo: string, corpo: any): Promise<{ statu
   }
   if (h.endsWith('open-meteo.com')) {
     contar('clima'); await espera(entre(150, 400) * FATOR)
+    // Nome começado por "xyz" = destino que não existe (teste da tela "destino sem dados", RA-ROT-15)
+    if (h.startsWith('geocoding') && /^xyz/i.test(String(u.searchParams.get('name') ?? ''))) return { status: 200, data: {} }
     if (h.startsWith('geocoding')) return { status: 200, data: { results: [{ name: 'Cidade de Teste', latitude: -7.12, longitude: -34.86, admin1: 'Paraíba', country_code: 'BR' }] } }
     const ini = String(u.searchParams.get('start_date') ?? corpo?.start_date ?? new Date().toISOString().slice(0, 10))
     const fim = String(u.searchParams.get('end_date') ?? corpo?.end_date ?? ini)
@@ -138,6 +140,7 @@ async function simular(url: string, metodo: string, corpo: any): Promise<{ statu
     return { status: 404, data: { error: { code: 'not_found' } } }
   }
   if (h === 'api.pexels.com') { contar('pexels'); await espera(200 * FATOR); return { status: 200, data: { photos: [] } } }
+  if (h === 'nominatim.openstreetmap.org' && /^xyz/i.test(String(u.searchParams.get('q') ?? ''))) return { status: 200, data: [] }
   if (h === 'nominatim.openstreetmap.org') { contar('mapa'); await espera(200 * FATOR); return { status: 200, data: { address: { city: 'João Pessoa', state: 'Paraíba', 'ISO3166-2-lvl4': 'BR-PB' } } } }
   contar(`outro:${h}`); await espera(200 * FATOR)
   return { status: 200, data: {} }
