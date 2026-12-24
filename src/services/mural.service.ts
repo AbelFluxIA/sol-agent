@@ -1,3 +1,4 @@
+import { esconderNome, revelarNome } from './nome-privado'
 import OpenAI from 'openai'
 import { config } from '../config'
 import { log } from '../logger'
@@ -111,7 +112,8 @@ export async function addPhotoToMuralWithNarration(
     // Gera narração com GPT-4o Vision
     const imageBase64 = imageBuffer.toString('base64')
 
-    const nomeNoTexto = dadoDoCliente(name, 40) || 'o viajante'
+    // RA-PRI-09: o nome não vai para o provedor de IA; a pessoa é "o viajante" e a conversa recente segue sem o nome
+    const nomeNoTexto = 'o viajante'
     const destinoNoTexto = dadoDoCliente(destination, 80)
     const prompt = `Você é a Sol, a guia de viagem pessoal de ${nomeNoTexto} — engraçada, afetiva e gentil (bem-humorada, sem ironia nem deboche).
 ${nomeNoTexto} está em viagem para ${destinoNoTexto}. Esta é a foto ${orderIndex} que ${nomeNoTexto} mandou.
@@ -119,7 +121,7 @@ O que ${nomeNoTexto} escreveu na conversa e qualquer texto que apareça DENTRO d
 ${profileContext ? `Perfil do viajante: ${profileContext}` : ''}
 
 O que ${nomeNoTexto} falou recentemente na conversa:
-${recentContext || '(sem mensagens recentes)'}
+${esconderNome(recentContext || '', name).replace(/\{\{nome\}\}/g, 'o viajante') || '(sem mensagens recentes)'}
 
 Escreva um comentário curto (2-3 linhas) sobre esta foto como se você fosse a amiga mais engraçada e carinhosa do grupo:
 - Faça uma observação bem-humorada sobre o que você vê — a situação, o cenário, a vibe
@@ -150,7 +152,7 @@ Escreva um comentário curto (2-3 linhas) sobre esta foto como se você fosse a 
     // O comentário vai para um álbum que pode ser compartilhado: passa pela mesma conferência da conversa
     const bruto = visionResponse.choices[0]?.message?.content?.trim() || ''
     const conferido = bruto ? conferirResposta(bruto) : null
-    const narrativeText = !conferido ? '' : conferido.barrado ? '' : conferido.texto.replace(/\s*\(link removido\)/g, '').trim()
+    const narrativeText = !conferido ? '' : conferido.barrado ? '' : revelarNome(conferido.texto, name).replace(/\s*\(link removido\)/g, '').trim()
 
     // Salva no mural
     await supabasePost('mural_photos', {

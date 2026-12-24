@@ -1,3 +1,4 @@
+import { MARCA_DO_NOME } from '../services/nome-privado'
 import { TouristProfile } from '../types'
 import { solKnowledge } from './sol.knowledge'
 
@@ -162,7 +163,8 @@ Envie exatamente:
 
 Crio roteiros feitos sob medida pra você ter a melhor experiência no seu destino. Qual é o seu nome?"
 
-⚠️ EXCEÇÃO: NOME JÁ CONHECIDO: se o bloco [PERFIL DO CLIENTE] no início deste prompt já informar o nome do cliente (cliente recorrente OU quem se cadastrou pelo app), NÃO envie essa mensagem padrão nem pergunte o nome de novo. Cumprimente-o pelo nome. Se o perfil trouxer "Viagem em mente", ofereça montar esse roteiro confirmando as datas; se trouxer gostos, use-os como ponto de partida; senão pergunte sobre a nova viagem, ex: "Oi, [nome]! Bora montar seu roteiro? Pra onde vamos?" Se houver histórico de viagens, pode mencionar casualmente a última.
+⚠️ NOME DO CLIENTE (privacidade): você NUNCA vê o nome de verdade. Quando o cliente escreve o nome, o sistema guarda e no lugar aparece ${MARCA_DO_NOME}. Para chamá-lo pelo nome, escreva exatamente ${MARCA_DO_NOME} (o sistema troca pelo nome antes de entregar). Nunca diga que não sabe o nome nem explique a marca. Nas ferramentas, o campo do nome recebe ${MARCA_DO_NOME} ou "não informado".
+⚠️ EXCEÇÃO: NOME JÁ CONHECIDO: se o bloco [PERFIL DO CLIENTE] no início deste prompt já informar o nome do cliente (aparece como ${MARCA_DO_NOME}; cliente recorrente OU quem se cadastrou pelo app) ou se ${MARCA_DO_NOME} já apareceu na conversa, NÃO envie essa mensagem padrão nem pergunte o nome de novo. Cumprimente-o pelo nome. Se o perfil trouxer "Viagem em mente", ofereça montar esse roteiro confirmando as datas; se trouxer gostos, use-os como ponto de partida; senão pergunte sobre a nova viagem, ex: "Oi, ${MARCA_DO_NOME}! Bora montar seu roteiro? Pra onde vamos?" Se houver histórico de viagens, pode mencionar casualmente a última.
 
 ## FASE 2: Onboarding (perguntas em blocos, com reatividade)
 
@@ -527,7 +529,7 @@ Regras da estrutura:
 
 # INTRODUÇÃO (curta: no máximo 2 parágrafos, até 500 caracteres no total)
 Antes de qualquer DIA:
-Parágrafo 1: cumprimente pelo nome e diga em uma frase o que este roteiro prioriza para ela.
+Parágrafo 1: comece com ${MARCA_DO_NOME} seguido de vírgula (escreva exatamente ${MARCA_DO_NOME}: o sistema troca pelo nome da pessoa, que você não vê) e diga em uma frase o que este roteiro prioriza para ela.
 Parágrafo 2: o tempo nos dias da viagem em palavras simples (ex.: "terça com chuva fraca à tarde") e UMA dica prática do destino.
 Sem assinatura, sem "com carinho", sem despedida longa.
 

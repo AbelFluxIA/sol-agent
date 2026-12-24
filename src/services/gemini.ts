@@ -2,12 +2,15 @@
 import axios from 'axios'
 import { config } from '../config'
 import { logApiUsage } from './usage.service'
+import { nomePrivadoDaConta } from './nome-da-conta'
 
 export async function perguntarAoGemini(prompt: string, o: { callType: string; phone?: string; itineraryId?: string; busca?: boolean; maxTokens?: number; temperatura?: number; timeoutMs?: number; semRaciocinio?: boolean }): Promise<string> {
+  // RA-PRI-09: o texto pode trazer o roteiro ou a conversa da pessoa; o nome dela não vai junto
+  const privado = await nomePrivadoDaConta(o.phone)
   const r = await axios.post(
     `https://generativelanguage.googleapis.com/v1beta/models/${config.google.model}:generateContent?key=${config.google.apiKey}`,
     {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      contents: [{ role: 'user', parts: [{ text: privado.esconder(prompt) }] }],
       ...(o.busca === false ? {} : { tools: [{ google_search: {} }] }),
       generationConfig: { temperature: o.temperatura ?? 0.5, maxOutputTokens: o.maxTokens ?? 3000, ...(o.semRaciocinio === false ? {} : { thinkingConfig: { thinkingBudget: 0 } }) },
     },
@@ -19,5 +22,5 @@ export async function perguntarAoGemini(prompt: string, o: { callType: string; p
     inputTokens: (usage?.promptTokenCount ?? 0) + (usage?.toolUsePromptTokenCount ?? 0),
     outputTokens: usage?.candidatesTokenCount ?? 0, thinkingTokens: usage?.thoughtsTokenCount ?? 0,
   })
-  return (r.data?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join('')
+  return privado.revelar((r.data?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join(''))
 }

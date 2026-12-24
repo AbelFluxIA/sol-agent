@@ -54,6 +54,7 @@ import { logApiUsage } from '../services/usage.service'
 import { getWeatherAndMarine } from '../services/weather.service'
 import { generateItineraryText, classifyDays, searchGroundedAnswer } from './itinerary.agent'
 import { neutralizarEntrada, dadoDoCliente, conferirResposta, ehBuscaDeEmergencia, RESPOSTA_INJECAO, RESPOSTA_FORA_DA_FUNCAO } from '../services/guardrails'
+import { MARCA_DO_NOME, ehSoAMarca, esconderNome, nomeAmbiguo, nomeDito, revelarNome, semMarcaDoNome } from '../services/nome-privado'
 import { generatePdf } from '../services/pdf.service'
 import { trackOperation } from '../shutdown'
 import { scheduleGuiaReminder, cancelGuiaReminder } from '../services/guia-reminder.service'
@@ -91,10 +92,17 @@ const formatarData = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.
 
 // Responde no canal em uso: salva no banco (a conversa aparece igual no app e no
 // WhatsApp) e só envia pelo WhatsApp quando a pessoa está lá.
+// RA-PRI-09: o modelo escreve a marca no lugar do nome; o nome de verdade entra aqui, no servidor
+async function comONome(phone: string, texto: string): Promise<string> {
+  if (!texto.includes('{')) return texto
+  const conv = await getOrCreateConversation(phone).catch(() => null)
+  return revelarNome(texto, conv?.name)
+}
+
 async function responder(phone: string, channel: Canal, textoBruto: string, atraso = 800): Promise<string> {
   // No app baixado da loja a conversa não cita preço, compra nem Pix (D-393)
   // A linha "[BOTOES: ...]" (botões prontos, RA-SOL-10) sai do texto e vira botões de verdade
-  const { texto: semMarca, botoes } = separarBotoes(textoBruto)
+  const { texto: semMarca, botoes } = separarBotoes(await comONome(phone, textoBruto))
   const texto = channel === 'app' && estaNoAppDeLoja(phone) ? semVendaNaResposta(semMarca) || 'Feito!' : semMarca
   await saveMessage(phone, 'assistant', texto)
   if (botoes.length) guardarBotoes(phone, botoes.map(t => ({ texto: t })))
@@ -266,7 +274,7 @@ function currentPeriodInfo(): { label: 'manhã' | 'tarde' | 'noite'; hour: numbe
 
 // Detecta, via LLM, se a mensagem do cliente indica que ele já visitou algo do roteiro
 // Roda em paralelo (fire-and-forget) — não bloqueia a resposta ao cliente
-async function trackVisitedPlaces(phone: string, userMessage: string): Promise<void> {
+async function trackVisitedPlaces(phone: string, userMessage: string, semNome: (t: string) => string = t => t): Promise<void> {
   // Só vale mensagem que fala de algo JÁ FEITO ("já fui", "acabei de sair do", "visitamos"). Antes rodava em
   // toda mensagem e marcava como visitado até a parada de amanhã ("o que eu tenho amanhã de manhã?").
   if (!/\bj[aá] (fui|fomos|visitei|visitamos|conheci|conhecemos|passei|passamos|estive|estivemos|fiz|fizemos|almocei|jantei|comi)\b|\bacab(ei|amos) de (sair|visitar|conhecer|almo[cç]ar|jantar|fazer|chegar d)|\b(sa[ií]|sa[ií]mos|voltei|voltamos) (do|da|de)\b|\b(visitei|visitamos|conheci|conhecemos|almocei|almo[cç]amos|jantei|jantamos) (o|a|no|na|em)\b/i.test(userMessage)) return
@@ -278,7 +286,7 @@ async function trackVisitedPlaces(phone: string, userMessage: string): Promise<v
     messages: [
       {
         role: 'system',
-        content: `Você analisa uma mensagem de um turista e o roteiro dele. Se a mensagem indicar claramente que ele JÁ VISITOU/FEZ algo do roteiro (passado, não intenção futura), responda APENAS com o nome exato do local como está no roteiro. Se não houver menção clara, responda só "NADA".\n\nROTEIRO:\n${itinerary.rawItinerary.substring(0, 3000)}`,
+        content: `Você analisa uma mensagem de um turista e o roteiro dele. Se a mensagem indicar claramente que ele JÁ VISITOU/FEZ algo do roteiro (passado, não intenção futura), responda APENAS com o nome exato do local como está no roteiro. Se não houver menção clara, responda só "NADA".\n\nROTEIRO:\n${semNome(itinerary.rawItinerary.substring(0, 3000))}`,
       },
       { role: 'user', content: userMessage },
     ],
@@ -317,7 +325,8 @@ function hasTripActive(departureDate: string | null, hasPaid: boolean): boolean 
 // Monta bloco de perfil/histórico do cliente para injetar no prompt (cliente recorrente)
 async function buildProfileContext(phone: string, conversation: { name: string | null }): Promise<string> {
   const parts: string[] = []
-  if (conversation.name) parts.push(`Nome do cliente: ${dadoDoCliente(conversation.name, 60)}.`)
+  // RA-PRI-09: o nome não vai para o provedor de IA. O modelo só sabe SE a pessoa já disse o nome.
+  if (conversation.name) parts.push(`Nome do cliente: ${MARCA_DO_NOME} (o nome de verdade fica guardado no sistema; escreva ${MARCA_DO_NOME} para chamá-lo pelo nome e NÃO pergunte o nome de novo).`)
 
   const hoje = hojeBrasil()
   const history = (await getTripHistory(phone, 5))
@@ -399,6 +408,18 @@ export async function dicaParaTranscricao(phone: string): Promise<string | undef
 }
 const cidadeBase = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s*[-,]\s*/)[0].trim()
 
+// A marca do nome só faz sentido no texto da resposta: em argumento de ferramenta (busca, pedido, parada) ela sai
+function semMarcaNosArgs<T extends Record<string, unknown>>(args: T): T {
+  if (!args || typeof args !== 'object') return args
+  const saida: Record<string, unknown> = { ...args }
+  for (const [k, v] of Object.entries(saida)) {
+    if (k === 'nome_turista') continue
+    if (typeof v === 'string' && v.includes('{')) saida[k] = semMarcaDoNome(v)
+    else if (Array.isArray(v)) saida[k] = v.map(x => typeof x === 'string' && x.includes('{') ? semMarcaDoNome(x) : x)
+  }
+  return saida as T
+}
+
 export async function processMessage(
   phone: string,
   userMessage: string,
@@ -438,6 +459,18 @@ export async function processMessage(
     if (channel === 'app') return aviso
     return
   }
+  // RA-PRI-09: quando a pessoa diz o nome, o servidor guarda antes de chamar o modelo; para o modelo vai a marca
+  {
+    const ultimaDaSol = conversation.name ? null : (await getRecentMessages(phone, 3)).filter(m => m.role === 'assistant').pop()?.content ?? null
+    const dito = nomeDito(userMessage, ultimaDaSol)
+    if (dito && dito !== conversation.name) {
+      await updateConversation(phone, { name: dito })
+      conversation.name = dito
+      log.info('nome guardado da conversa', { phone, step: 'nome-privado' })
+    }
+  }
+  const nomeEscondido = nomeAmbiguo(conversation.name, [conversation.destination, conversation.originCity]) ? null : conversation.name
+  const paraOModelo = (texto: string) => esconderNome(texto, nomeEscondido)
   const profileContext = await buildProfileContext(phone, conversation)
 
   // Captura código de indicação se presente (ex: "Oi Sol! Vim pelo link de João (ref:ABC123)")
@@ -452,7 +485,7 @@ export async function processMessage(
 
   // 3. Busca histórico recente (memória de curto prazo)
   // O texto da pessoa vai para o modelo sem colchetes nem marcadores de sistema: ninguém imita um bloco interno
-  const history = (await getRecentMessages(phone, 20)).map(m => m.role === 'user' ? { ...m, content: neutralizarEntrada(m.content) } : m)
+  const history = (await getRecentMessages(phone, 20)).map(m => ({ ...m, content: paraOModelo(m.role === 'user' ? neutralizarEntrada(m.content) : m.content) }))
 
   // 4. Chama a Sol (OpenAI com tools)
   // Monta contexto de companhante — injeta só o dia atual (não o roteiro inteiro)
@@ -488,7 +521,7 @@ export async function processMessage(
     const { label: periodLabel, hour } = currentPeriodInfo()
     guiaContext = `\n\n[MODO GUIA ATIVO — hasCompanion: true. Período atual do dia: ${periodLabel} (${hour}h). NUNCA sugira proativamente algo de um período que já passou hoje — só fale sobre isso se o cliente perguntar. Oriente em tempo real com base no roteiro abaixo.]${prazoSection}${ondeSection}${horaLocalSection}${foraSection}${itinerarySection}${visitedSection}`
 
-    trackVisitedPlaces(phone, userMessage).catch(err =>
+    trackVisitedPlaces(phone, paraOModelo(userMessage), paraOModelo).catch(err =>
       log.warn('falha ao rastrear local visitado', { phone, data: { error: (err as Error).message } })
     )
   } else if (conversation.phase >= 5) {
@@ -512,7 +545,7 @@ export async function processMessage(
   const pedirResposta = (aviso?: string) => openai.chat.completions.create({
     model: config.openai.model,
     messages: [
-      { role: 'system', content: (profileContext ? profileContext.trim() + '\n\n' : '') + buildSolSystemPrompt(channel === 'app' && estaNoAppDeLoja(phone)) + guiaContext + voosContext },
+      { role: 'system', content: (profileContext ? profileContext.trim() + '\n\n' : '') + buildSolSystemPrompt(channel === 'app' && estaNoAppDeLoja(phone)) + paraOModelo(guiaContext) + voosContext },
       ...history,
       ...(aviso ? [{ role: 'system' as const, content: aviso }] : []),
     ],
@@ -551,9 +584,9 @@ export async function processMessage(
   if (message?.tool_calls && message.tool_calls.length > 0) {
     const toolCall = message.tool_calls[0]
     const toolName = toolCall.function.name
-    const toolArgs = JSON.parse(toolCall.function.arguments)
+    const toolArgs = semMarcaNosArgs(JSON.parse(toolCall.function.arguments))
 
-    log.info('tool chamada', { phone, data: { toolName, toolArgs } })
+    log.info('tool chamada', { phone, data: { toolName, toolArgs: { ...toolArgs, ...(toolArgs.nome_turista ? { nome_turista: '(nome)' } : {}) } } })
 
     let toolReply: string | undefined
     if (toolName === 'gerar_roteiro_de_viagem') {
@@ -576,7 +609,7 @@ export async function processMessage(
       const respostas: string[] = []
       for (const c of trocas) {
         let argsDaTroca: { parada?: string; dia?: number; pedido?: string } = {}
-        try { argsDaTroca = JSON.parse(c.function.arguments) } catch { continue }
+        try { argsDaTroca = semMarcaNosArgs(JSON.parse(c.function.arguments)) } catch { continue }
         respostas.push(await handleTrocarParada(phone, argsDaTroca, channel))
       }
       toolReply = respostas.join('\n\n') || undefined
@@ -610,7 +643,7 @@ export async function processMessage(
     if (conferida.barrado || conferida.linksTirados) {
       log.warn('resposta ajustada pela proteção de saída', { phone, step: 'guardrail-saida', data: { motivo: conferida.barrado ?? 'link', linksTirados: conferida.linksTirados, pergunta: userMessage.substring(0, 120) } })
     }
-    replyText = conferida.texto
+    replyText = revelarNome(conferida.texto, conversation.name)
     if (channel === 'app' && estaNoAppDeLoja(phone)) replyText = semVendaNaResposta(replyText)
   }
   if (!replyText) {
@@ -954,7 +987,9 @@ async function handleBuscarSugestaoConfiavel(phone: string, args: BuscarSugestao
   // O que a pessoa escreveu vale mais que a pergunta reescrita pela IA, que já acrescentou bairro e exigência que ninguém pediu
   const original = dadoDoCliente(mensagemOriginal.replace(/\[LOCALIZAÇÃO:[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim(), 300)
   const reescrita = dadoDoCliente(String(args?.pergunta ?? '').replace(/\(?\s*lat(itude)?\s*[:=]?\s*-?\d+[.,]\d+\s*,?\s*(lng|lon|longitude)\s*[:=]?\s*-?\d+[.,]\d+\s*\)?/gi, ' ').replace(/\s+/g, ' ').trim(), 300)
-  const pergunta = original.length >= 12 && FALA_DE_PERTO.test(original) ? original : reescrita
+  // RA-PRI-09: a busca (Google) vai sem o nome da pessoa, mesmo que ela o tenha escrito na mensagem
+  const semONome = (t: string) => nomeAmbiguo(conversation.name, [conversation.destination, conversation.originCity]) ? t : semMarcaDoNome(esconderNome(t, conversation.name))
+  const pergunta = semONome(original.length >= 12 && FALA_DE_PERTO.test(original) ? original : reescrita)
   if (!pergunta) return responder(phone, channel, 'Me conta o que você procura e em que cidade, que eu vejo para você.')
   // A regra vale no servidor, não só no prompt: a busca de lugares em tempo real é da Guia.
   // Segurança e saúde (delegacia, hospital, farmácia) funcionam para todo mundo.
@@ -1005,7 +1040,7 @@ async function handleBuscarSugestaoConfiavel(phone: string, args: BuscarSugestao
   // As duas últimas falas antes desta pergunta: sem elas, "Sim, gostaria do link" chegava sozinho à busca e voltava
   // como "fora do assunto" (18/12), e "quero algo mais leve" voltava com as mesmas opções recusadas (20/12)
   const anteriores = (await getRecentMessages(phone, 6).catch(() => [])).filter(m => m.role === 'user' || m.role === 'assistant').slice(0, -1).slice(-3)
-  const trechoDaConversa = anteriores.map(m => `${m.role === 'user' ? 'Pessoa' : 'Sol'}: "${dadoDoCliente(String(m.content).replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' '), 320)}"`).join(' / ')
+  const trechoDaConversa = anteriores.map(m => `${m.role === 'user' ? 'Pessoa' : 'Sol'}: "${dadoDoCliente(semONome(String(m.content)).replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' '), 320)}"`).join(' / ')
   // Pergunta sobre o que fica perto da hospedagem (sem a posição do celular): o ponto de referência é ela
   const falaDaHospedagem = /endere[cç]o|hotel|hospedagem|pousada|airbnb|apartamento|onde (estou|estamos|vou|vamos) fica|perto|pr[oó]xim|a p[eé]\b|andando|caminhando|dist[aâ]ncia|quanto tempo|quantos? (min|km|metros)/i.test(pergunta)
   const pontoDaHospedagem = !posValida && !centro && hospedagemDaPessoa && falaDaHospedagem && podeConsultarGoogle()
@@ -1259,8 +1294,10 @@ async function atenderPedidoDeRoteiro(phone: string, args: GerarRoteirArgs, chan
 
   // Se o modelo passou "não informado" para o nome, usa o nome já salvo na conversa
   const existingConv = await getOrCreateConversation(phone)
-  const resolvedName = (nome_turista && nome_turista !== 'não informado')
-    ? nome_turista
+  // RA-PRI-09: o modelo não vê o nome e passa a marca neste campo. Se vier um nome de verdade é porque a pessoa
+  // o escreveu de um jeito que o servidor não reconheceu: fica guardado, e daí em diante segue escondido.
+  const resolvedName = !ehSoAMarca(nome_turista)
+    ? semMarcaDoNome(nome_turista)
     : (existingConv.name || 'você')
 
   // Salva os dados do turista no banco

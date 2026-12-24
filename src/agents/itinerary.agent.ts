@@ -1,3 +1,5 @@
+import { revelarNome } from '../services/nome-privado'
+import { nomePrivadoDaConta } from '../services/nome-da-conta'
 import axios from 'axios'
 import { RESPOSTA_FORA_DA_FUNCAO, tirarLinksDeFora } from '../services/guardrails'
 import OpenAI from 'openai'
@@ -200,7 +202,6 @@ ${buildItinerarySystemPrompt(destination)}
 Gere um roteiro completo para este turista:
 
 DADOS DO TURISTA:
-- Nome: ${name}
 - Destino: ${destination}
 ${originCity ? `- Cidade de origem: ${originCity}` : ''}
 - Data de chegada: ${arrivalDate} (${daysOfWeek[0]}) às ${arrivalTime}
@@ -301,7 +302,8 @@ Gere o roteiro completo formatado para WhatsApp.
           thinkingTokens: usage?.thoughtsTokenCount ?? 0,
         })
 
-        return text
+        // RA-PRI-09: o nome não foi para o provedor; a marca da saudação vira o nome aqui
+        return revelarNome(text, name)
       } catch (err: any) {
         lastError = err
         const status = err?.response?.status
@@ -325,7 +327,10 @@ Gere o roteiro completo formatado para WhatsApp.
 // Busca pontual com grounding real (Google Search) para perguntas ao vivo no modo Sol Guia.
 // Reaproveita a mesma infra de generateItineraryText, mas com prompt curto e sem retry pesado
 // (latência importa mais aqui do que na geração do roteiro, que roda 1x só).
-export async function searchGroundedAnswer(query: string, contextHint?: string, phone?: string): Promise<string | null> {
+export async function searchGroundedAnswer(perguntaBruta: string, dicaBruta?: string, phone?: string): Promise<string | null> {
+  // RA-PRI-09: pergunta e contexto seguem sem o nome da pessoa
+  const privado = await nomePrivadoDaConta(phone)
+  const query = privado.esconder(perguntaBruta), contextHint = dicaBruta ? privado.esconder(dicaBruta) : dicaBruta
   const prompt = `Você é a Sol, assistente de viagem, respondendo DIRETAMENTE ao turista pelo WhatsApp (fale com "você", nunca em terceira pessoa como "o cliente"). Use Google Search para checar informação ATUAL e real — não invente nomes de estabelecimentos. Cite NO MÁXIMO 3 opções reais e confirmadas, sem agrupar em categorias/subtítulos — só uma lista corrida curta. Tom direto e informal, poucas linhas, sem markdown pesado. Se não encontrar nada confiável, diga isso claramente em vez de inventar.
 NUNCA inclua links diretos de site, Facebook, Instagram ou perfil de estabelecimento — esses ficam desatualizados e quebram com frequência. Se for útil dar um link, use APENAS um link de busca do Google Maps neste formato exato: https://www.google.com/maps/search/?api=1&query=Nome+Do+Local+Cidade (substituindo espaços por +) — esse nunca quebra porque é uma busca, não um link direto ao negócio.
 
@@ -374,7 +379,7 @@ Pergunta do turista: <<<${query.replace(/<<<|>>>/g, ' ')}>>>`
       return RESPOSTA_FORA_DA_FUNCAO
     }
     // A busca só devolve link de mapa; qualquer outro endereço sai
-    return texto ? tirarLinksDeFora(texto).texto : null
+    return texto ? privado.revelar(tirarLinksDeFora(texto).texto) : null
   } catch (err) {
     log.warn('busca com grounding falhou', { step: 'grounded-search', data: { error: (err as Error).message } })
     return null

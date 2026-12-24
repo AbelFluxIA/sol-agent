@@ -16,6 +16,8 @@ import { config } from '../config'
 import { log } from '../logger'
 import { phoneDoToken } from './app.routes'
 import { processMessage } from '../agents/sol.agent'
+import { nomePrivadoDaConta } from '../services/nome-da-conta'
+import { revelarNome } from '../services/nome-privado'
 import { pegarBotoes } from '../services/botoes-prontos'
 import { formatoDeConversa } from '../services/formato'
 import { saveMessage } from '../services/database.service'
@@ -171,8 +173,11 @@ async function conversar(app: WebSocket, phone: string, situacao: SituacaoDaVoz,
     ultimaFala = Date.now()
     if (fechado || canceladas.has(chamada.id)) return
     enviar(app, { tipo: 'resposta', texto: resposta, botoes })
+    // RA-PRI-09 / RA-VOZ-07: a tela mostra a resposta com o nome; para o provedor de voz ela segue sem o nome
+    const privado = await nomePrivadoDaConta(phone)
+    const semNome = (t: string) => revelarNome(privado.esconder(t), null)
     resumoPendente = true
-    if (google.readyState === WebSocket.OPEN) google.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: chamada.id, name: chamada.name, response: { resposta: textoParaFalar(resposta) } }] } }))
+    if (google.readyState === WebSocket.OPEN) google.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: chamada.id, name: chamada.name, response: { resposta: textoParaFalar(semNome(resposta)) } }] } }))
   }
 
   google.on('open', () => {

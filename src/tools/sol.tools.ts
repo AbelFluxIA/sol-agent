@@ -46,7 +46,7 @@ NUNCA escreva apenas "viajante econômico" sem especificar o tipo de experiênci
           },
           nome_turista: {
             type: 'string',
-            description: 'Nome do cliente',
+            description: 'Você não vê o nome do cliente (o sistema guarda). Passe exatamente "{{nome}}" se ele já informou o nome, ou "não informado".',
           },
           hotel_hospedagem: {
             type: 'string',
