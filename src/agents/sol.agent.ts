@@ -453,7 +453,7 @@ export async function processMessage(
     await saveMessage(phone, 'user', userMessage)
     const aviso = conversation.hasCompanion
       ? `Você chegou ao limite de hoje da Guia (${limite} mensagens). Amanhã eu volto a responder. Seu roteiro, o mapa e os telefones úteis continuam disponíveis. Em emergência, use o SOS ou ligue 190.`
-      : `Você chegou ao limite de ${limite} mensagens de hoje na conversa grátis. Amanhã eu volto a responder. Com a Guia a conversa não tem esse limite. Em emergência, use o SOS ou ligue 190.`
+      : `Você chegou ao limite de ${limite} mensagens de hoje. Amanhã eu volto a responder. Com a Guia a conversa não tem esse limite. Em emergência, use o SOS ou ligue 190.`
     log.info('limite diário de mensagens', { phone, data: { limite, channel } })
     await responder(phone, channel, aviso)
     if (channel === 'app') return aviso
@@ -701,7 +701,7 @@ export async function receberFoto(
       const legenda = `Roteiro para ${destination}, ${name} ✈️`
       await saveMessage(phone, 'assistant', `${legenda}\n${storyUrl}`)
       if (channel === 'whatsapp') await sendImage(phone, storyUrl, legenda)
-      // Compartilhar é da viagem (link só dela, 7 dias), não da Sol nem do mural inteiro
+      // Compartilhar é da viagem (link só dela, 30 dias), não da Sol nem do mural inteiro
       const link = await criarLinkDaViagem(phone, { itineraryId: latest.id }).catch(() => null)
       if (link) {
         const texto = buildTripShareMessage(name, destination)
@@ -1331,7 +1331,7 @@ async function atenderPedidoDeRoteiro(phone: string, args: GerarRoteirArgs, chan
       try {
         const compra = await criarCompra(phone, 'roteiro', preco.diasPagos, channel === 'app' ? 'app' : 'whatsapp', { args })
         const link = (await gerarCheckout(compra.ref))!
-        const texto = `Seu roteiro de ${diasViagem} ${diasViagem === 1 ? 'dia' : 'dias'} em ${destino} fica em ${reais(compra.valor_centavos)} (${preco.temGratis ? '1º dia grátis, ' : ''}${preco.diasPagos} ${preco.diasPagos === 1 ? 'dia' : 'dias'} a ${reais(compra.valor_centavos / preco.diasPagos)}). É só pagar pelo link que eu já monto e te mando.`
+        const texto = `Seu roteiro de ${diasViagem} ${diasViagem === 1 ? 'dia' : 'dias'} em ${destino} fica em ${reais(compra.valor_centavos)} (${preco.temGratis ? '1º dia sem cobrança, ' : ''}${preco.diasPagos} ${preco.diasPagos === 1 ? 'dia' : 'dias'} a ${reais(compra.valor_centavos / preco.diasPagos)}). É só pagar pelo link que eu já monto e te mando.`
         return enviarPagamento(phone, channel, texto, link)
       } catch (err) {
         log.error('erro ao criar cobrança do roteiro', err, { phone })

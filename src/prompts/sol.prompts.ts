@@ -582,7 +582,7 @@ Qualquer dúvida é só falar. Aproveita a viagem! 🌅`
 
 export function buildFreeItineraryMessage(name: string): string {
   const quem = name && name !== 'você' ? `*${name}*, você tem` : 'Você tem'
-  return `${quem} um roteiro gratuito disponível! Já estou preparando tudo pra você ✨`
+  return `${quem} um roteiro disponível! Já estou preparando tudo pra você ✨`
 }
 
 // Depois da imagem personalizada: a pessoa compartilha A VIAGEM (link só dela, RA-FOT-05),
@@ -591,7 +591,7 @@ export function buildTripShareMessage(name: string, destination: string): string
   const quem = name && name !== 'Viajante' ? `*${name}*, quer` : 'Quer'
   return `${quem} mostrar essa viagem para alguém? 🎁
 
-Este link abre só a viagem${destination ? ` para ${destination}` : ''}: a imagem e as fotos que você mandar durante ela. Ele vale 7 dias e você pode desligar quando quiser, no Álbum.
+Este link abre só a viagem${destination ? ` para ${destination}` : ''}: a imagem e as fotos que você mandar durante ela. Ele vale 30 dias e você pode desligar quando quiser, no Álbum.
 
 Quem entrar na Sol por ele conta como convite seu.`
 }

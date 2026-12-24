@@ -1,5 +1,5 @@
 // Compartilhamento por viagem (RA-FOT-05): cada link secreto abre as fotos de UMA
-// viagem, vale 7 dias e o dono pode desligar. Nunca existe link do mural inteiro.
+// viagem, vale 30 dias (D-525) e o dono pode desligar. Nunca existe link do mural inteiro.
 // A viagem é um período (do roteiro ou do grupo de fotos do álbum); na hora de abrir,
 // entram as fotos do álbum da pessoa que caem nesse período.
 
@@ -10,7 +10,7 @@ import prisma, { phoneVariants } from './database.service'
 import { getAlbum, type GrupoAlbum } from './album.service'
 
 const DIA_MS = 24 * 60 * 60 * 1000
-const VALIDADE_MS = 7 * DIA_MS
+const VALIDADE_MS = 30 * DIA_MS
 
 interface Linha { codigo: string; phone: string; itinerary_id: string | null; destino: string | null; de: Date; ate: Date; expira_em: Date; desativado_em: Date | null }
 export interface LinkDaViagem { codigo: string; url: string; expiraEm: string }
