@@ -43,7 +43,7 @@ import { avisosParaConversa } from '../services/avisos.service'
 import { formatoDeConversa } from '../services/formato'
 import { separarBotoes, guardarBotoes, esquecerBotoes } from '../services/botoes-prontos'
 import { ferramentaDeVoos, NOME_DA_FERRAMENTA_DE_VOOS, passagensNaConversa, podeBuscarVoosNaConversa, type ArgsDeVoos } from '../services/voos-conversa.service'
-import { acertarReferenciasDeTrajeto, ordenarEAcertarPeriodos, tirarEnchimento, ajustarHorarios, fecharTempos, garantirIdaParaEmbarque, cortarDepoisDaVolta, minutos as minutosDaHora, lerParadas as lerParadasDoTexto, nomeDoLugarNaLinha, cortarAntesDaChegada, tirarHospedagem, tirarEspremidas, tirarRefeicoesSeguidas, pedidosQueFaltam } from '../services/roteiro-texto'
+import { tirarColchetes, acertarReferenciasDeTrajeto, ordenarEAcertarPeriodos, tirarEnchimento, ajustarHorarios, fecharTempos, garantirIdaParaEmbarque, cortarDepoisDaVolta, minutos as minutosDaHora, lerParadas as lerParadasDoTexto, nomeDoLugarNaLinha, cortarAntesDaChegada, tirarHospedagem, tirarEspremidas, tirarRefeicoesSeguidas, pedidosQueFaltam } from '../services/roteiro-texto'
 import { geocodeDestination, agoraNoDestino, rotuloDoDestino } from '../services/weather.service'
 import { grupoSemCasalErrado } from '../services/estimativa.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
@@ -57,6 +57,7 @@ import { generateItineraryText, classifyDays, searchGroundedAnswer } from './iti
 import { neutralizarEntrada, dadoDoCliente, conferirResposta, ehBuscaDeEmergencia, RESPOSTA_INJECAO, RESPOSTA_FORA_DA_FUNCAO } from '../services/guardrails'
 import { MARCA_DO_NOME, ehSoAMarca, esconderNome, nomeAmbiguo, nomeDito, revelarNome, semMarcaDoNome } from '../services/nome-privado'
 import { generatePdf } from '../services/pdf.service'
+import { pdfParaODono } from '../services/pdf-local.service'
 import { trackOperation } from '../shutdown'
 import { scheduleGuiaReminder, cancelGuiaReminder } from '../services/guia-reminder.service'
 import { Canal, marcarCanal, canalAtual } from '../services/canal.service'
@@ -1187,11 +1188,13 @@ async function handleReenviarRoteiro(phone: string, channel: Canal): Promise<str
     }
   }
   const pdfMsg = `${code ? 'E o' : intro + ' O'} PDF completo para salvar e consultar offline 📄`
-  await saveMessage(phone, 'assistant', `${pdfMsg}\n${it.pdfUrl}`)
+  // Reenvio pedido pelo dono: o endereço abre mesmo que o prazo do link do PDF já tenha passado (RA-PRI-16)
+  const pdfDoDono = pdfParaODono(it.pdfUrl) ?? it.pdfUrl
+  await saveMessage(phone, 'assistant', `${pdfMsg}\n${pdfDoDono}`)
   if (channel === 'whatsapp') {
-    try { await sendCtaButton(phone, pdfMsg, 'Baixar PDF', it.pdfUrl) } catch { await sendWithTyping(phone, `${pdfMsg}\n\n${it.pdfUrl}`, 500) }
+    try { await sendCtaButton(phone, pdfMsg, 'Baixar PDF', pdfDoDono) } catch { await sendWithTyping(phone, `${pdfMsg}\n\n${pdfDoDono}`, 500) }
   }
-  return code ? `${intro}\n${config.appPublicUrl}/r/${code}\n\n${pdfMsg}\n${it.pdfUrl}` : `${pdfMsg}\n${it.pdfUrl}`
+  return code ? `${intro}\n${config.appPublicUrl}/r/${code}\n\n${pdfMsg}\n${pdfDoDono}` : `${pdfMsg}\n${pdfDoDono}`
 }
 
 // ----------------------------------------------------------------
@@ -1647,7 +1650,7 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
     const diasEsperados = lerParadasDoTexto(textoBruto).dias
     const estruturaOk = lerParadasDoTexto(textoFinal).dias === diasEsperados
     if (!estruturaOk) log.error('ajustes mudaram o número de dias do roteiro; usando o texto anterior à conferência', new Error('estrutura do roteiro'), { phone, step: 'verificacao', data: { esperados: diasEsperados, vieram: lerParadasDoTexto(tempos.texto).dias } })
-    const itineraryText = estruturaOk ? textoFinal : acertado.texto
+    const itineraryText = tirarColchetes(estruturaOk ? textoFinal : acertado.texto)
     // O que a pessoa pediu na conversa entrou? O que faltar fica registrado e é dito a ela, sem esconder
     const pedidosFaltando = pedidos?.lugares.length ? pedidosQueFaltam(itineraryText, pedidos.lugares) : []
     if (pedidos) log.info('pedidos da conversa conferidos no roteiro', { phone, step: 'roteiro-pedidos', data: { pedidos: pedidos.lugares, faltando: pedidosFaltando, naoQuer: pedidos.naoQuer ?? null } })

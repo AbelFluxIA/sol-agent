@@ -6,6 +6,7 @@
 // Tabelas: script prisma/manual-sql/0019_viagens.sql.
 import { config } from '../config'
 import { log } from '../logger'
+import { enderecoGuardadoDoPdf } from './pdf-local.service'
 import prisma, { phoneVariants, conversaPorTelefone } from './database.service'
 
 export interface Viagem {
@@ -203,6 +204,8 @@ export async function excluirRoteiro(phone: string, itineraryId: string): Promis
   if (!it.rawItinerary) return 'gerando'
   await garantirViagens(conv.phone).catch(() => { /* sem vínculo, a exclusão segue */ })
 
+  // Onde o PDF está guardado (o endereço novo não diz): tem de ser lido antes de a linha sair
+  const pdfGuardado = await enderecoGuardadoDoPdf(it.pdfUrl).catch(() => null)
   const resultado = await prisma.$transaction(async tx => {
     await tx.$executeRaw`insert into public.sol_roteiros_excluidos (itinerary_id, phone, dias, pago, criado_em)
       values (${it.id}, ${conv.phone}, ${it.days}, ${!!it.paymentId}, ${it.createdAt}) on conflict (itinerary_id) do nothing`
@@ -223,8 +226,8 @@ export async function excluirRoteiro(phone: string, itineraryId: string): Promis
   })
 
   // O arquivo do PDF sai do armazenamento (fora da transação: se falhar, o roteiro já está excluído)
-  const m = it.pdfUrl?.match(/\/storage\/v1\/object\/(?:public\/)?([^/]+)\/(.+)$/)
-  if (m && it.pdfUrl!.startsWith(config.supabase.url)) {
+  const m = pdfGuardado?.match(/\/storage\/v1\/object\/(?:public\/)?([^/]+)\/(.+)$/)
+  if (m && pdfGuardado!.startsWith(config.supabase.url)) {
     const key = config.supabase.serviceKey
     await fetch(`${config.supabase.url}/storage/v1/object/${m[1]}`, {
       method: 'DELETE', headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },

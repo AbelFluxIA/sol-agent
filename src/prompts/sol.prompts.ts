@@ -492,7 +492,7 @@ O perfil do turista DEVE ditar o tipo de atividade dominante na agenda. Cada per
 - NUNCA use travessão (—) no texto. Separe ideias com vírgula, ponto ou frases curtas.
 
 # ESTRUTURA POR DIA
-Para cada parada (pode haver mais de uma por período: repita o período com o novo horário), nesta ordem e com estas linhas:
+Para cada parada (pode haver mais de uma por período: repita o período com o novo horário), nesta ordem e com estas linhas. Os colchetes abaixo só mostram o que escrever em cada lugar: escreva o texto no lugar deles e NUNCA copie os colchetes.
 
 [emoji] *[Período] ([HH:MM]):* *[Nome do Local]*
 🚗 *~X min* [de carro | a pé | de ônibus] do [local anterior ou ponto de partida]

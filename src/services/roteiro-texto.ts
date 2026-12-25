@@ -372,6 +372,15 @@ export function ordenarEAcertarPeriodos(texto: string): { texto: string; reorden
   return { texto: saida.join('\n'), reordenados, periodos }
 }
 
+// O modelo às vezes copia os colchetes do molde ("💬 [Por que esse local...]"): a dica aparecia entre colchetes
+// na tela e no PDF. Nas linhas de dica, chuva e curiosidade, o texto inteiro entre colchetes fica sem eles.
+export function tirarColchetes(texto: string): string {
+  return texto.split('\n').map(l => {
+    const m = l.match(/^(\s*(?:💬|☔|💡)\s*(?:\*?(?:Se chover|Curiosidade):\*?\s*)?)\[([^\[\]]+)\]\s*$/u)
+    return m ? `${m[1]}${m[2].trim()}` : l
+  }).join('\n')
+}
+
 // Depois de trocas e reordenações, a linha 🚗 pode citar uma parada que saiu do roteiro ou que não é mais a
 // anterior ("~19 min de carro de Restaurante Atlântico", que foi trocado). O nome citado passa a ser o da
 // parada anterior de verdade. Não mexe na primeira parada do dia nem em "de onde você está"/"da sua hospedagem".

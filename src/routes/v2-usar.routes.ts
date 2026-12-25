@@ -9,6 +9,7 @@ import { lerCadastro } from '../services/presenca.service'
 import { conferirParaDatas } from '../services/usar-roteiro.service'
 import { criarPedidoDePdf, pdfDoDiario, usarPedidoDePdf } from '../services/diario-pdf.service'
 import { meuDiario } from '../services/diario.service'
+import { abrirPdfPorCodigo } from '../services/pdf-local.service'
 
 const router = Router()
 const quem = (req: Request) => (req as any).clientPhone as string
@@ -67,6 +68,19 @@ router.get('/api/app/publico/diario-pdf/:chave', limitar('diario-pdf-abrir', 30,
     if (!pdf) { res.status(404).type('text/plain; charset=utf-8').send('Diário não encontrado.'); return }
     res.set('Content-Type', 'application/pdf').set('Content-Disposition', `attachment; filename="${pdf.nome}"`).send(Buffer.from(pdf.bytes))
   } catch (err) { log.error('erro ao montar o PDF do diário', err, { phone: pedido.phone, step: 'v2-dia' }); res.status(500).type('text/plain; charset=utf-8').send('Não consegui montar o PDF agora. Tente de novo em instantes.') }
+})
+
+// PDF do roteiro (RA-PRI-16): o endereço leva um código aleatório, sem relação com a conta, e o nome do arquivo
+// traz só o destino. O prazo é conferido a cada abertura; fora dele, a pessoa vê que o arquivo não está mais disponível.
+const paginaDoPdf = (texto: string) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Sol</title></head><body style="font-family:system-ui,sans-serif;margin:0;padding:48px 24px;color:#0E2F45;background:#FAF7F0;text-align:center"><p style="font-size:18px;font-weight:600;margin:0 0 8px">${texto}</p><p style="font-size:15px;margin:0;color:#5f6c76">Quem fez o roteiro pode baixar o PDF de novo pelo app Sol.</p></body></html>`
+router.get('/api/app/publico/pdf/:codigo/:nome?', limitar('pdf-abrir', 60, 60_000), async (req: Request, res: Response) => {
+  res.set('X-Robots-Tag', 'noindex, nofollow').set('Cache-Control', 'private, no-store').set('Referrer-Policy', 'no-referrer')
+  try {
+    const pdf = await abrirPdfPorCodigo(String(req.params.codigo || '').slice(0, 40), typeof req.query.d === 'string' ? req.query.d.slice(0, 80) : undefined)
+    if (pdf === 'vencido') { res.status(410).type('html').send(paginaDoPdf('Este arquivo não está mais disponível.')); return }
+    if (!pdf) { res.status(404).type('html').send(paginaDoPdf('Arquivo não encontrado.')); return }
+    res.set('Content-Type', 'application/pdf').set('Content-Disposition', `inline; filename="${pdf.nome}"`).send(pdf.bytes)
+  } catch (err) { log.error('erro ao abrir o PDF do roteiro', err, { step: 'pdf' }); res.status(500).type('html').send(paginaDoPdf('Não consegui abrir o arquivo agora. Tente de novo em instantes.')) }
 })
 
 export default router

@@ -1,6 +1,6 @@
 // V2, área RPU-05 (D-488): roteiro enviado por link privado, para conta comum.
 // Só abre quem recebeu o link. A página mostra o mesmo que a página pública (destino, dias, paradas, tempo de
-// deslocamento, "conferido em" e o dono pelo apelido) e NÃO mostra hospedagem, nome completo nem contato.
+// deslocamento e "conferido em") e NÃO mostra quem enviou (nem o apelido, D-613), hospedagem, nome nem contato.
 // Não entra em vitrine nem em busca, não tem "Usar este roteiro", e o dono desativa quando quiser.
 // Prazo (D-556, 22/12/2026, revisa RA-RPU-06): o link vence 3 dias depois do fim da viagem (abre até o fim
 // desse dia, horário de Brasília), ou antes, se o dono desativar. Roteiro sem datas: vale até o dono desativar.
@@ -9,7 +9,6 @@ import crypto from 'crypto'
 import { config } from '../config'
 import prisma, { phoneVariants, getOrCreateConversation } from './database.service'
 import { hospedagemDe, paradasPublicas, type DiaPublico } from './rpu.service'
-import { apelidoPublico } from './texto-seguro'
 
 export interface LinkPrivado {
   codigo: string; url: string; criadoEm: string; aberturas: number; cadastros: number
@@ -116,7 +115,7 @@ export async function roteiroPorLinkPrivado(codigo: string): Promise<RoteiroPorL
   if (!CODIGO.test(codigo)) return null
   const [l] = await prisma.$queryRaw<any[]>`select * from public.sol_links_privados where codigo = ${codigo}`
   if (!l) return null
-  const it = await prisma.itinerary.findUnique({ where: { id: l.itinerary_id }, include: { conversation: { select: { referralCode: true, name: true } } } })
+  const it = await prisma.itinerary.findUnique({ where: { id: l.itinerary_id }, include: { conversation: { select: { referralCode: true } } } })
   if (!it || !it.rawItinerary) return null
   const ultimoDia = ultimoDiaDoLink(it.arrivalDate, it.departureDate)
   if (l.desativado_em && (!ultimoDia || hojeBR(l.desativado_em as Date) <= ultimoDia)) return 'desativado'
@@ -124,7 +123,7 @@ export async function roteiroPorLinkPrivado(codigo: string): Promise<RoteiroPorL
   const roteiro = paradasPublicas(it.rawItinerary, await hospedagemDe(it.id))
   if (!roteiro.length) return null
   return {
-    codigo, destino: it.destination || '', dias: roteiro.length, apelido: apelidoPublico(it.conversation?.name) ?? null,
+    codigo, destino: it.destination || '', dias: roteiro.length, apelido: null, // D-613: o link privado não diz quem enviou
     conferidoEm: it.createdAt.toISOString(), chegada: it.arrivalDate ?? null,
     roteiro, convite: it.conversation?.referralCode ?? null, dono: l.phone as string,
   }

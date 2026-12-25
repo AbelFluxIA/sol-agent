@@ -8,6 +8,7 @@ import prisma, { esquecerConversa } from './database.service'
 import { config } from '../config'
 import { log } from '../logger'
 import { cancelGuiaReminder } from './guia-reminder.service'
+import { enderecoGuardadoDoPdf } from './pdf-local.service'
 
 const SB = config.supabase.url
 const sbH = { apikey: config.supabase.serviceKey, Authorization: `Bearer ${config.supabase.serviceKey}` }
@@ -56,12 +57,14 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   const pdfs = await ler<{ pdf_url: string | null }>('generated_itineraries', `${f}&select=pdf_url`)
   const roteirosPrisma = await prisma.itinerary.findMany({ where: { conversation: { phone } }, select: { pdfUrl: true, storyPhotoUrl: true } })
   const fotoPerfil = await prisma.$queryRaw<{ foto_url: string | null }[]>`select foto_url from public.sol_cadastro where phone = ${phone}`
+  // PDF com endereço da Sol (RA-PRI-16): o lugar do arquivo vem da linha, lida antes de ela ser apagada
+  const pdfsGuardados: (string | null)[] = []
+  for (const u of new Set([...pdfs.map(x => x.pdf_url), ...roteirosPrisma.map(x => x.pdfUrl)])) pdfsGuardados.push(await enderecoGuardadoDoPdf(u).catch(() => null))
   resumo.arquivos = await apagarArquivos([
     fotoPerfil[0]?.foto_url,
     ...fotos.map(x => x.photo_url),
     ...fotosMural.map(x => x.photo_url),
-    ...pdfs.map(x => x.pdf_url),
-    ...roteirosPrisma.map(x => x.pdfUrl),
+    ...pdfsGuardados,
     ...roteirosPrisma.map(x => x.storyPhotoUrl), // imagem personalizada (tem a foto e o nome da pessoa)
   ])
   resumo.fotos = fotos.length + fotosMural.length

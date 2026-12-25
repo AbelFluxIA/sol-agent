@@ -7,6 +7,11 @@
 // Se o texto não tiver paradas reconhecíveis (roteiro antigo ou livre), quem chama usa a
 // função antiga. Guarda o arquivo no mesmo lugar (travel-pdfs) e a mesma linha em
 // generated_itineraries, então o link público /r/código continua igual.
+//
+// O PDF não identifica quem o gerou (RA-PRI-16, D-603): nada de nome no texto, no nome do
+// arquivo, no endereço nem nas propriedades. O arquivo fica guardado num caminho aleatório que
+// nunca sai daqui; quem abre usa um endereço da Sol com outro código aleatório
+// (/api/app/publico/pdf/<código>/Roteiro_<Destino>.pdf), que confere o prazo a cada abertura.
 import { randomBytes } from 'crypto'
 import fs from 'fs'
 import path from 'path'
@@ -16,7 +21,9 @@ import { PDFDocument, PDFFont, PDFImage, PDFPage, PDFName, PDFString, StandardFo
 import prisma from './database.service'
 import { config } from '../config'
 import { log } from '../logger'
-import { lerParadas, ehLogistica } from './roteiro-texto'
+import { lerParadas, ehLogistica, tirarColchetes } from './roteiro-texto'
+import { ultimoDiaDoLink } from './link-privado.service'
+import { esconderNome, nomeAmbiguo, primeiroNome, revelarNome } from './nome-privado'
 
 const AZUL = rgb(0.05, 0.18, 0.27)      // #0E2F45
 const MAR = rgb(0.04, 0.37, 0.54)       // #0B5F8A
@@ -44,8 +51,8 @@ async function logo(): Promise<Buffer | null> {
 
 interface Trecho { t: string; negrito?: boolean; italico?: boolean; cor?: ReturnType<typeof rgb> }
 
-export async function montarPdf(o: { titulo: string; destino: string; viajante: string; texto: string }): Promise<Uint8Array | null> {
-  const { linhas, paradas, dias } = lerParadas(o.texto)
+export async function montarPdf(o: { titulo: string; destino: string; texto: string }): Promise<Uint8Array | null> {
+  const { linhas, paradas, dias } = lerParadas(tirarColchetes(o.texto))
   if (!dias || !paradas.length) return null
 
   const doc = await PDFDocument.create()
@@ -118,7 +125,7 @@ export async function montarPdf(o: { titulo: string; destino: string; viajante: 
   while (negrito.widthOfTextAtSize(destino, tamTitulo) > LARG - 80 && tamTitulo > 15) tamTitulo -= 1
   pagina.drawText(destino, { x: M, y: A - 40 - tamTitulo - 8, size: tamTitulo, font: negrito, color: rgb(1, 1, 1) })
   const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: 'long', year: 'numeric' })
-  pagina.drawText(limpo(`Preparado para ${o.viajante || 'você'} · ${hoje}`), { x: M, y: A - altCapa + 18, size: 10, font: normal, color: rgb(0.85, 0.9, 0.94) })
+  pagina.drawText(limpo(`Preparado pela Sol · ${hoje}`), { x: M, y: A - altCapa + 18, size: 10, font: normal, color: rgb(0.85, 0.9, 0.94) })
   y = A - altCapa - 26
 
   // ── Introdução (tudo antes do DIA 1) ──
@@ -214,27 +221,178 @@ export async function montarPdf(o: { titulo: string; destino: string; viajante: 
 
 function decodeURIComponentSeguro(u: string): string { try { return decodeURI(u) } catch { return u } }
 
-const slug = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'viajante'
+/**
+ * O texto do roteiro chama a pessoa pelo nome ("Olá, Fulana!"). No PDF e na cópia aberta por link o nome sai
+ * (RA-PRI-16). Nome igual a uma palavra do destino (Vitória indo a Vitória): só a saudação é limpa.
+ */
+export function textoSemNome(texto: string, nome: string | null | undefined, destino?: string | null): string {
+  const primeiro = primeiroNome(nome)
+  if (!texto || primeiro.length < 2) return texto
+  if (nomeAmbiguo(nome, [destino])) {
+    const p = primeiro.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return texto.replace(new RegExp(`((?:^|\\n)[^\\p{L}\\n]*(?:ol[áa]|oi|bom dia|boa tarde|boa noite)),?\\s+${p}(?![\\p{L}\\p{M}])`, 'giu'), '$1')
+  }
+  return revelarNome(esconderNome(texto, nome), null)
+}
+
+const SB = config.supabase.url
+const BALDE = 'travel-pdfs'
+const sbH = () => ({ apikey: config.supabase.serviceKey, Authorization: `Bearer ${config.supabase.serviceKey}` })
+const CODIGO_PDF = /^[0-9a-f]{32}$/
+const ROTA_PDF = '/api/app/publico/pdf/'
+/** Validade do link quando o roteiro não tem datas (dias depois de o PDF ser feito) */
+const DIAS_SEM_DATAS = 30
+/** Quanto vale o endereço entregue ao dono dentro da conta (ele pede outro sempre que abre o roteiro) */
+const HORAS_DO_DONO = 48
+
+/** "Roteiro_Pomerode.pdf": só o destino, sem acento (vai no endereço) */
+export function nomeDoArquivoPdf(destino: string): string {
+  const d = (destino || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60)
+  return `Roteiro_${d || 'Viagem'}.pdf`
+}
+/** Código do link, quando o endereço é o da Sol (formato novo); null = endereço antigo, direto no armazenamento */
+export function codigoDoPdf(pdfUrl: string | null | undefined): string | null {
+  const m = typeof pdfUrl === 'string' ? pdfUrl.match(/\/api\/app\/publico\/pdf\/([0-9a-f]{32})(?:\/|$|\?)/) : null
+  return m ? m[1] : null
+}
+const urlDoPdf = (codigo: string, destino: string) => `${config.appPublicUrl}${ROTA_PDF}${codigo}/${nomeDoArquivoPdf(destino)}`
+const assinatura = (codigo: string, ate: number) => crypto.createHmac('sha256', config.jwtSecret).update(`pdf:${codigo}:${ate}`).digest('hex').slice(0, 32)
+
+/** Endereço para o dono do roteiro, dentro da conta dele: abre mesmo depois do prazo do link, por 48 horas. */
+export function pdfParaODono(pdfUrl: string | null | undefined): string | null {
+  if (!pdfUrl) return null
+  const codigo = codigoDoPdf(pdfUrl)
+  if (!codigo) return pdfUrl
+  const ate = Math.floor(Date.now() / 1000) + HORAS_DO_DONO * 3600
+  return `${pdfUrl.split('?')[0]}?d=${ate}.${assinatura(codigo, ate)}`
+}
+function passeDoDonoVale(codigo: string, passe: string | undefined): boolean {
+  const [ate, sinal] = String(passe || '').split('.')
+  const n = Number(ate)
+  if (!n || !sinal || n < Date.now() / 1000) return false
+  const certo = assinatura(codigo, n)
+  return sinal.length === certo.length && crypto.timingSafeEqual(Buffer.from(sinal), Buffer.from(certo))
+}
+
+async function guardar(bytes: Uint8Array, caminho: string): Promise<void> {
+  const r = await fetch(`${SB}/storage/v1/object/${BALDE}/${caminho}`, {
+    method: 'POST',
+    headers: { ...sbH(), 'Content-Type': 'application/pdf', 'x-upsert': 'false' },
+    body: Buffer.from(bytes),
+  })
+  if (!r.ok) throw new Error(`não guardou o PDF: ${r.status} ${(await r.text()).slice(0, 120)}`)
+}
+/** Guarda o arquivo num caminho aleatório e devolve o endereço da Sol (com outro código, sem relação com a conta) */
+async function guardarNovo(bytes: Uint8Array, destino: string): Promise<{ pdfUrl: string; arquivo: string }> {
+  const arquivo = `r/${randomBytes(16).toString('hex')}.pdf`
+  await guardar(bytes, arquivo)
+  return { pdfUrl: urlDoPdf(randomBytes(16).toString('hex'), destino), arquivo }
+}
+async function apagarGuardado(caminho: string): Promise<void> {
+  await fetch(`${SB}/storage/v1/object/${BALDE}`, {
+    method: 'DELETE', headers: { ...sbH(), 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: [caminho] }),
+  }).catch(() => { /* o arquivo já não existia */ })
+}
+/** Caminho no armazenamento de um endereço antigo (direto no armazenamento); null se não for de lá */
+function caminhoDoEnderecoAntigo(url: string): string | null {
+  const m = url.startsWith(SB) ? url.match(/\/storage\/v1\/object\/(?:public\/)?travel-pdfs\/(.+)$/) : null
+  return m ? decodeURIComponent(m[1].split('?')[0]) : null
+}
+
+interface LinhaPdf { id: string; pdf_url: string; file_name: string | null; destination: string | null; created_at: Date }
+async function linhaDoCodigo(codigo: string): Promise<LinhaPdf | null> {
+  if (!CODIGO_PDF.test(codigo)) return null
+  const [l] = await prisma.$queryRaw<LinhaPdf[]>`
+    select id::text as id, pdf_url, file_name, destination, created_at from public.generated_itineraries
+    where pdf_url like ${`%${ROTA_PDF}${codigo}/%`} limit 1`
+  return l ?? null
+}
+
+/**
+ * Endereço do arquivo no armazenamento, para quem precisa APAGAR o arquivo (exclusão de roteiro ou de conta).
+ * Endereço antigo volta como veio. Chamar antes de apagar a linha de generated_itineraries.
+ */
+export async function enderecoGuardadoDoPdf(pdfUrl: string | null | undefined): Promise<string | null> {
+  if (!pdfUrl) return null
+  const codigo = codigoDoPdf(pdfUrl)
+  if (!codigo) return pdfUrl
+  const l = await linhaDoCodigo(codigo)
+  return l?.file_name ? `${SB}/storage/v1/object/public/${BALDE}/${l.file_name}` : null
+}
+
+const hojeBR = (agora = new Date()) => agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+/**
+ * Abre o PDF pelo código do link. null = nunca existiu ou foi apagado; 'vencido' = passou o prazo.
+ * Prazo: o mesmo do link do roteiro (3 dias depois do fim da viagem, D-556); roteiro sem datas, 30 dias depois de feito.
+ * O passe do dono (pdfParaODono) abre fora do prazo.
+ */
+export async function abrirPdfPorCodigo(codigo: string, passe?: string): Promise<{ bytes: Buffer; nome: string } | 'vencido' | null> {
+  const l = await linhaDoCodigo(codigo)
+  if (!l?.file_name) return null
+  if (!passeDoDonoVale(codigo, passe)) {
+    const it = await prisma.itinerary.findFirst({ where: { pdfUrl: l.pdf_url }, select: { arrivalDate: true, departureDate: true } })
+    const ultimoDia = ultimoDiaDoLink(it?.arrivalDate, it?.departureDate)
+    const vencido = ultimoDia ? hojeBR() > ultimoDia : Date.now() > new Date(l.created_at).getTime() + DIAS_SEM_DATAS * 86_400_000
+    if (vencido) return 'vencido'
+  }
+  const r = await fetch(`${SB}/storage/v1/object/${BALDE}/${l.file_name}`, { headers: sbH() })
+  if (!r.ok) return null
+  return { bytes: Buffer.from(await r.arrayBuffer()), nome: nomeDoArquivoPdf(l.destination || '') }
+}
+
+/**
+ * O roteiro mudou (troca de atividade): o PDF novo entra no lugar do antigo, e o link que a pessoa já tem
+ * passa a abrir o roteiro atualizado. false = endereço antigo ou texto sem paradas (quem chama gera outro).
+ */
+export async function regravarPdf(pdfUrl: string, o: { travelerName: string | null; destination: string; itineraryText: string }): Promise<boolean> {
+  const codigo = codigoDoPdf(pdfUrl)
+  const l = codigo ? await linhaDoCodigo(codigo) : null
+  if (!l?.file_name) return false
+  const texto = textoSemNome(o.itineraryText, o.travelerName, o.destination)
+  const bytes = await montarPdf({ titulo: `Roteiro para ${o.destination}`, destino: o.destination, texto })
+  if (!bytes) return false
+  // Arquivo novo em outro caminho (gravar por cima deixava a leitura devolvendo o antigo, que fica em memória no
+  // armazenamento); o código do link não muda, só o lugar para onde ele aponta. O arquivo antigo é apagado.
+  const arquivo = `r/${randomBytes(16).toString('hex')}.pdf`
+  await guardar(bytes, arquivo)
+  await prisma.$executeRaw`update public.generated_itineraries set file_name = ${arquivo}, text_content = ${texto}, text_length = ${texto.length} where id = ${l.id}::uuid`
+  await apagarGuardado(l.file_name)
+  return true
+}
+
+/**
+ * PDF que veio da função antiga (ou de antes desta regra), guardado com endereço direto: passa para o caminho
+ * aleatório e para o endereço da Sol, e o arquivo antigo é apagado. Devolve o endereço novo (ou o mesmo, se não deu).
+ */
+export async function adotarPdfAntigo(pdfUrl: string, destino: string, bytesNovos?: Uint8Array | null): Promise<string> {
+  const antigo = caminhoDoEnderecoAntigo(pdfUrl)
+  if (!antigo) return pdfUrl
+  let bytes = bytesNovos ?? null
+  if (!bytes) {
+    const r = await fetch(`${SB}/storage/v1/object/${BALDE}/${antigo}`, { headers: sbH() })
+    if (!r.ok) return pdfUrl
+    bytes = new Uint8Array(await r.arrayBuffer())
+  }
+  const novo = await guardarNovo(bytes, destino)
+  await prisma.$executeRaw`update public.generated_itineraries set pdf_url = ${novo.pdfUrl}, file_name = ${novo.arquivo} where pdf_url = ${pdfUrl}`
+  await prisma.itinerary.updateMany({ where: { pdfUrl }, data: { pdfUrl: novo.pdfUrl } })
+  await apagarGuardado(antigo)
+  return novo.pdfUrl
+}
 
 // Monta, guarda no armazenamento e registra a linha do link público. null = texto sem paradas (usar a função antiga).
 export async function gerarPdfLocal(o: { travelerName: string; destination: string; itineraryText: string; phone?: string }): Promise<{ pdfUrl: string; shareCode: string } | null> {
   const titulo = `Roteiro para ${o.destination}`
-  const bytes = await montarPdf({ titulo, destino: o.destination, viajante: o.travelerName, texto: o.itineraryText })
+  // Sem o nome no PDF e na cópia do link (/r/código): o roteiro guardado na conta da pessoa continua como é
+  const texto = textoSemNome(o.itineraryText, o.travelerName, o.destination)
+  const bytes = await montarPdf({ titulo, destino: o.destination, texto })
   if (!bytes) return null
-  // O endereço do PDF é público: o final aleatório impede adivinhar o arquivo pelo nome da pessoa e pela hora
-  const arquivo = `roteiro-${slug(o.travelerName)}-${Date.now()}-${randomBytes(6).toString('hex')}.pdf`
-  const r = await fetch(`${config.supabase.url}/storage/v1/object/travel-pdfs/${arquivo}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${config.supabase.serviceKey}`, 'Content-Type': 'application/pdf', 'x-upsert': 'false' },
-    body: Buffer.from(bytes),
-  })
-  if (!r.ok) throw new Error(`não guardou o PDF: ${r.status} ${(await r.text()).slice(0, 120)}`)
-  const pdfUrl = `${config.supabase.url}/storage/v1/object/public/travel-pdfs/${arquivo}`
+  const { pdfUrl, arquivo } = await guardarNovo(bytes, o.destination)
   const shareCode = crypto.randomUUID()
   const fone = o.phone ? o.phone.replace(/[\s\-()]/g, '') : null
   await prisma.$executeRaw`
     insert into public.generated_itineraries (title, destination, traveler_name, phone, pdf_url, file_name, text_length, text_content, share_code, interest_categories)
-    values (${titulo}, ${o.destination}, ${o.travelerName}, ${fone}, ${pdfUrl}, ${arquivo}, ${o.itineraryText.length}, ${o.itineraryText}, ${shareCode}::uuid, '{}'::text[])`
-  log.info('pdf gerado no servidor', { step: 'generate-pdf', data: { arquivo, kb: Math.round(bytes.length / 1024) } })
+    values (${titulo}, ${o.destination}, ${o.travelerName}, ${fone}, ${pdfUrl}, ${arquivo}, ${texto.length}, ${texto}, ${shareCode}::uuid, '{}'::text[])`
+  log.info('pdf gerado no servidor', { step: 'generate-pdf', data: { kb: Math.round(bytes.length / 1024) } })
   return { pdfUrl, shareCode }
 }

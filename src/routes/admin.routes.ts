@@ -2,6 +2,7 @@
 // usuários, conversas, roteiros e logs. Somente leitura; liberar recursos continua
 // nas rotas /api/app/admin/cliente/* de app.routes.ts.
 // Conversas e logs são dados pessoais: toda consulta fica registrada (step "admin").
+import { pdfParaODono } from '../services/pdf-local.service'
 import { Router, Request, Response } from 'express'
 import os from 'os'
 import fs from 'fs'
@@ -389,7 +390,7 @@ router.get(`${A}/roteiro`, adminAppAuth, async (req: Request, res: Response) => 
     registrar(req, 'roteiro visto', r.conversation.phone, { id })
     // O que foi usado para montar o roteiro (perfil escolhido, conferência, cartão-postal). Roteiros antigos só têm o perfil.
     const [extra] = await prisma.$queryRaw<{ configuracao: unknown; perfil: string | null; grupo: string | null }[]>`select configuracao, "touristProfile" perfil, "groupType" grupo from "Itinerary" where id = ${id}`
-    res.json({ configuracao: extra?.configuracao ?? null, perfil: extra?.perfil ?? null, grupo: extra?.grupo ?? null, id: r.id, destino: r.destination, chegada: r.arrivalDate, saida: r.departureDate, dias: r.days, status: r.status, criadoEm: r.createdAt, pdfUrl: r.pdfUrl, texto: r.rawItinerary, phone: r.conversation.phone, nome: r.conversation.name })
+    res.json({ configuracao: extra?.configuracao ?? null, perfil: extra?.perfil ?? null, grupo: extra?.grupo ?? null, id: r.id, destino: r.destination, chegada: r.arrivalDate, saida: r.departureDate, dias: r.days, status: r.status, criadoEm: r.createdAt, pdfUrl: pdfParaODono(r.pdfUrl), texto: r.rawItinerary, phone: r.conversation.phone, nome: r.conversation.name })
   } catch (err) { erro(res, err, 'roteiro') }
 })
 

@@ -3,10 +3,11 @@
 // pela mesma conferência do Google Maps. Também guarda "gostei / não gostei".
 import prisma, { getItineraryForPhone, updateItinerary, getOrCreateConversation } from './database.service'
 import { perguntarAoGemini } from './gemini'
-import { lerParadas, acertarReferenciasDeTrajeto } from './roteiro-texto'
+import { lerParadas, acertarReferenciasDeTrajeto, tirarColchetes } from './roteiro-texto'
 import { conferirRoteiro } from './verificacao.service'
 import { geocodeDestination } from './weather.service'
 import { generatePdf } from './pdf.service'
+import { regravarPdf, textoSemNome } from './pdf-local.service'
 import { log } from '../logger'
 
 const MOTIVOS: Record<string, string> = {
@@ -105,11 +106,14 @@ Responda SOMENTE com o bloco novo, sem comentários.`
     const outra = await tentar(`\n\nATENÇÃO: a opção "${nomeLonge}" NÃO serve, ficou longe demais (${melhor.km.toFixed(0)} km de deslocamento somando a ida e a saída). Escolha OUTRO lugar, a no máximo 3 km ${anterior ? `de "${anterior.nome.replace(/\*/g, '')}"` : proxima ? `de "${proxima.nome.replace(/\*/g, '')}"` : 'do centro'}.`).catch(() => null)
     if (outra && outra.km < melhor.km) melhor = outra
   }
-  let texto = acertarReferenciasDeTrajeto(melhor.texto).texto
+  let texto = tirarColchetes(acertarReferenciasDeTrajeto(melhor.texto).texto)
 
   await updateItinerary(itineraryId, { rawItinerary: texto })
   // Cópia usada pelo link público do roteiro (/r/código)
-  if (it.pdfUrl) await prisma.$executeRaw`update public.generated_itineraries set text_content = ${texto} where pdf_url = ${it.pdfUrl}`.catch(() => { /* sem cópia pública */ })
+  if (it.pdfUrl) {
+    const semNome = textoSemNome(texto, (await getOrCreateConversation(phone)).name, it.destination)
+    await prisma.$executeRaw`update public.generated_itineraries set text_content = ${semNome} where pdf_url = ${it.pdfUrl}`.catch(() => { /* sem cópia pública */ })
+  }
   agendarPdfNovo(phone, itineraryId)
   // O aviso "não abre hoje" da parada que saiu deixa de valer (antes continuava no Início depois da troca)
   await prisma.$executeRaw`update public.sol_avisos set lido_em = now() where phone = ${phone} and tipo = 'roteiro' and lido_em is null and position(${`:${itineraryId}:${alvo.nome}`.slice(0, 180)} in chave) > 0`.catch(() => { /* sem aviso para tirar */ })
@@ -135,10 +139,17 @@ export async function refazerPdf(phone: string, itineraryId: string): Promise<st
   if (!it?.rawItinerary || !it.pdfUrl) return null
   const conv = await getOrCreateConversation(phone)
   const antigo = it.pdfUrl
+  const destinoDoPdf = it.destination || conv.destination || 'sua viagem'
+  // Endereço novo (RA-PRI-16): o link já enviado continua o mesmo e passa a abrir o roteiro atualizado
+  if (await regravarPdf(antigo, { travelerName: conv.name, destination: destinoDoPdf, itineraryText: it.rawItinerary })) {
+    log.info('PDF regravado depois da troca de atividade', { phone, step: 'troca-atividade', data: { itineraryId } })
+    return antigo
+  }
   const { pdfUrl, shareCode } = await generatePdf({ travelerName: conv.name || 'Viajante', destination: it.destination || conv.destination || 'sua viagem', itineraryText: it.rawItinerary, phone })
   if (!pdfUrl || pdfUrl === antigo) return null
   // A linha antiga (com o código do link que a pessoa já tem) passa a apontar para o PDF novo; a linha nova, duplicada, sai
-  const atualizadas = await prisma.$executeRaw`update public.generated_itineraries set pdf_url = ${pdfUrl}, text_content = ${it.rawItinerary} where pdf_url = ${antigo}`
+  const [nova] = shareCode ? await prisma.$queryRaw<{ file_name: string | null }[]>`select file_name from public.generated_itineraries where share_code = ${shareCode}::uuid` : []
+  const atualizadas = await prisma.$executeRaw`update public.generated_itineraries set pdf_url = ${pdfUrl}, file_name = coalesce(${nova?.file_name ?? null}, file_name), text_content = ${textoSemNome(it.rawItinerary, conv.name, it.destination)} where pdf_url = ${antigo}`
   if (atualizadas && shareCode) await prisma.$executeRaw`delete from public.generated_itineraries where share_code = ${shareCode}::uuid`
   await updateItinerary(itineraryId, { pdfUrl })
   // O arquivo antigo fica: mensagens já enviadas no WhatsApp apontam para ele

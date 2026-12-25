@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { config } from '../config'
 import { log } from '../logger'
-import { gerarPdfLocal } from './pdf-local.service'
+import { gerarPdfLocal, adotarPdfAntigo, textoSemNome } from './pdf-local.service'
 
 interface GeneratePdfParams {
   travelerName: string
@@ -34,8 +34,8 @@ export async function generatePdf(params: GeneratePdfParams): Promise<PdfResult>
     {
       title: `Roteiro para ${destination}`,
       destination,
-      traveler_name: travelerName,
-      text: itineraryText,
+      traveler_name: '', // o PDF não identifica quem o gerou (RA-PRI-16)
+      text: textoSemNome(itineraryText, travelerName, destination),
       ...(phone ? { phone } : {}),
     },
     {
@@ -54,6 +54,11 @@ export async function generatePdf(params: GeneratePdfParams): Promise<PdfResult>
     throw new Error('PDF gerado mas URL não retornada pela API')
   }
 
-  log.info('pdf gerado', { step: 'generate-pdf', data: { pdfUrl, shareCode } })
-  return { pdfUrl, shareCode }
+  // A função antiga guarda o arquivo com endereço direto: passa para o caminho aleatório e o endereço da Sol
+  let final = pdfUrl as string
+  if (process.env.MODO_CARGA !== '1') {
+    try { final = await adotarPdfAntigo(final, destination) } catch (err) { log.warn('não passou o PDF da função antiga para o endereço novo', { step: 'generate-pdf', data: { error: (err as Error).message } }) }
+  }
+  log.info('pdf gerado', { step: 'generate-pdf', data: { shareCode } })
+  return { pdfUrl: final, shareCode }
 }

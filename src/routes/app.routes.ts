@@ -47,6 +47,7 @@ import { definirDesbloqueio, equipeDesbloqueada, estaDesbloqueado, veV2 } from '
 import { ehCriadorAprovado, pedirCriador, painelDoCriador, roteiroNaVitrine, adicionarProduto, retirarProduto, vitrinePublica, contarClique, seloDoRoteiro } from '../services/criadores.service'
 import { meuDiario, salvarDiario, pedirPublicacao, despublicarDiario, diarioPublico } from '../services/diario.service'
 import { contarAbertura, contarUso, despublicarRoteiro, meusRoteirosPublicados, paradasDoModelo, publicarRoteiro, roteiroPublico } from '../services/rpu.service'
+import { pdfParaODono } from '../services/pdf-local.service'
 import { contarAberturaPrivada, contarCadastroPrivado, desativarLinkPrivado, gerarLinkPrivado, meusLinksPrivados, previaDoEnvio, roteiroPorLinkPrivado } from '../services/link-privado.service'
 import { log } from '../logger'
 import { contar, excedeu, limitar, limiteGeral, limiteDeArquivos, marcar, podeHoje, segredoConfere } from '../middleware/limites'
@@ -336,7 +337,7 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       guia,
       mural: null, // o link do mural inteiro deixou de existir (RA-FOT-05); o álbum traz o link de cada viagem
       itinerary: itinerary?.rawItinerary
-        ? { id: itinerary.id, days: itinerary.days, status: itinerary.status, pdfUrl: itinerary.pdfUrl }
+        ? { id: itinerary.id, days: itinerary.days, status: itinerary.status, pdfUrl: pdfParaODono(itinerary.pdfUrl) }
         : null,
     })
   } catch (err) {
@@ -542,7 +543,7 @@ router.get('/api/app/roteiro', clientAuthMiddleware, async (req: Request, res: R
       id: itinerary.id,
       days: itinerary.days,
       status: itinerary.status,
-      pdfUrl: itinerary.pdfUrl,
+      pdfUrl: pdfParaODono(itinerary.pdfUrl), // o dono abre o próprio PDF mesmo depois do prazo do link (RA-PRI-16)
       destination: itinerary.destination,
       arrivalDate: itinerary.arrivalDate,
       departureDate: itinerary.departureDate,

@@ -97,7 +97,14 @@ export function pedidoExiste(pedido: string): boolean {
 // Mensagem de login que chegou no WhatsApp? Responde só com o código e devolve
 // true (o webhook não passa a mensagem para a Sol conversar).
 export async function tratarMensagemDeLogin(waId: string, texto: string): Promise<boolean> {
-  const t = texto.trim()
+  // Alguns aparelhos entregam o texto pronto do link com "+" no lugar dos espaços (e às vezes com %C3%B3 no lugar
+  // de "ó"): a Sol não reconhecia o pedido e respondia como conversa. O texto é lido das duas formas.
+  let t = texto.trim()
+  if (!/\s/.test(t) && /\+/.test(t)) {
+    t = t.replace(/\+/g, ' ')
+    try { t = decodeURIComponent(t) } catch { /* não estava codificado */ }
+    t = t.trim()
+  }
   const comPedido = t.match(/c[oó]digo.*app\s+sol.*pedido\s+([A-Z0-9]{6})/i)
   const soCodigo = /^c[oó]digo( de acesso)?[.!]?$/i.test(t)
   if (!comPedido && !soCodigo) return false
