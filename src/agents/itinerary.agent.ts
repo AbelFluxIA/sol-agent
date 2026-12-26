@@ -153,6 +153,7 @@ Na introdução, diga em uma frase que nos dias de trabalho as sugestões são s
       return `⚠️ ÚLTIMO DIA — ${transport} às ${departureTime}: atividades até ${cutoffH}h (inclua o almoço e, se der tempo, mais uma parada), depois traslado ao ${destination}.`
     }
     if (transportMode === 'carro') return `⚠️ ÚLTIMO DIA — a pessoa volta de carro e quer pegar a estrada às ${departureTime}: planeje paradas até ${Math.max(0, h - 1)}h. NÃO inclua aeroporto nem rodoviária. A última parada pode ser a refeição antes da estrada.`
+    if (transportMode === 'carona') return `⚠️ ÚLTIMO DIA — a pessoa volta de carona, combinada para as ${departureTime}: planeje paradas até ${Math.max(0, h - 1)}h, para ela chegar com folga ao ponto de encontro. NÃO inclua aeroporto nem rodoviária.`
     if (transportMode === 'local') return `⚠️ ÚLTIMO DIA — a pessoa mora ou já está na cidade e o passeio termina às ${departureTime}: planeje paradas até esse horário. NÃO inclua traslado, aeroporto nem rodoviária.`
     return `⚠️ ÚLTIMO DIA — o passeio termina às ${departureTime}. O meio de transporte NÃO foi informado: planeje paradas até cerca de ${Math.max(0, h - 1)}h (com jantar, se o horário permitir) e NÃO inclua traslado, aeroporto, voo ou rodoviária.`
   }
@@ -232,7 +233,7 @@ ${originCity ? `- Cidade de origem: ${originCity}` : ''}
 - Dias da semana: ${daysOfWeek.join(', ')}
 - Perfil: ${touristProfile}
 - Grupo: ${groupType}
-- Transporte de volta: ${transportMode === 'aviao' ? 'avião' : transportMode === 'carro' ? 'carro próprio ou alugado' : transportMode === 'onibus' ? 'ônibus' : transportMode === 'local' ? 'não se aplica (mora ou já está na cidade)' : 'NÃO INFORMADO (não suponha)'}
+- Transporte de volta: ${transportMode === 'aviao' ? 'avião' : transportMode === 'carro' ? 'carro próprio ou alugado' : transportMode === 'onibus' ? 'ônibus' : transportMode === 'carona' ? 'carona (horário combinado com quem dirige)' : transportMode === 'local' ? 'não se aplica (mora ou já está na cidade)' : 'NÃO INFORMADO (não suponha)'}
 - Horário de volta no último dia: ${departureTime && departureTime !== 'não informado' ? departureTime : 'não informado'}
 - Ponto de partida de cada dia: ${hospedagem && hospedagem !== 'não informado' ? `hospedagem: ${hospedagem}` : contexto?.partida ? contexto.partida : 'NÃO INFORMADO (na primeira parada escreva "🚗 Ponto de partida do dia")'}${blocoPessoa}
 ${forceDays ? `- Dias de roteiro: ${forceDays}` : ''}

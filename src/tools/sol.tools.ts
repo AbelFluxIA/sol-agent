@@ -62,8 +62,8 @@ NUNCA escreva apenas "viajante econômico" sem especificar o tipo de experiênci
           },
           transporte_volta: {
             type: 'string',
-            enum: ['aviao', 'carro', 'onibus', 'local', 'nao_informado'],
-            description: 'Como o cliente volta no último dia: "aviao", "carro", "onibus" ou "local" (mora ou já está na cidade, sem viagem de volta). Use "nao_informado" se ele não disse. NUNCA suponha avião. Se for natural, pergunte junto com o horário de volta.',
+            enum: ['aviao', 'carro', 'onibus', 'carona', 'local', 'nao_informado'],
+            description: 'Como o cliente volta no último dia: "aviao", "carro" (carro próprio ou alugado), "onibus", "carona" (carona combinada, de aplicativo de carona ou com conhecidos) ou "local" (mora ou já está na cidade, sem viagem de volta). Use "nao_informado" se ele não disse. NUNCA suponha avião. Se for natural, pergunte junto com o horário de volta.',
           },
           lugares_pedidos: {
             type: 'array',

@@ -46,7 +46,8 @@ import { separarBotoes, guardarBotoes, esquecerBotoes } from '../services/botoes
 import { ferramentaDeVoos, NOME_DA_FERRAMENTA_DE_VOOS, passagensNaConversa, podeBuscarVoosNaConversa, type ArgsDeVoos } from '../services/voos-conversa.service'
 import { tirarColchetes, acertarReferenciasDeTrajeto, ordenarEAcertarPeriodos, tirarEnchimento, ajustarHorarios, fecharTempos, garantirIdaParaEmbarque, cortarDepoisDaVolta, minutos as minutosDaHora, lerParadas as lerParadasDoTexto, nomeDoLugarNaLinha, cortarAntesDaChegada, tirarHospedagem, tirarEspremidas, tirarRefeicoesSeguidas, pedidosQueFaltam } from '../services/roteiro-texto'
 import { geocodeDestination, agoraNoDestino, rotuloDoDestino } from '../services/weather.service'
-import { grupoSemCasalErrado } from '../services/estimativa.service'
+import { grupoSemCasalErrado, lerPessoas } from '../services/estimativa.service'
+import { caronaDaViagem } from '../services/carona.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
 import { addPhotoToMuralWithNarration } from '../services/mural.service'
 import { generateStoryImage, uploadStoryImage } from '../services/story.service'
@@ -1254,7 +1255,7 @@ async function atenderPedidoDeRoteiro(phone: string, args: GerarRoteirArgs, chan
   } = args
   let { data_chegada, data_saida, horario_chegada } = args
   // Como a pessoa volta. Sem informação fica vazio: o roteiro não supõe avião nem carro.
-  const transporte: Transporte | null = (['aviao', 'carro', 'onibus', 'local'] as const).find(t => t === String(args.transporte_volta ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')) ?? null
+  const transporte: Transporte | null = (['aviao', 'carro', 'onibus', 'carona', 'local'] as const).find(t => t === String(args.transporte_volta ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')) ?? null
 
   // Datas no passado não geram roteiro nem são gravadas: o modelo às vezes reaproveita
   // as datas de uma viagem antiga da conversa (ex.: pediu Curitiba em outubro, voltou em novembro)
@@ -1734,6 +1735,17 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
         await sendCtaButton(phone, pdfMessage, 'Baixar PDF', pdfUrl)
       } catch {
         await sendWithTyping(phone, `${pdfMessage}\n\n${pdfUrl}`, 500)
+      }
+    }
+
+    // Vai de carona: atalho para a busca de caronas da BlaBlaCar (só o link; a Sol não vende nem reserva carona)
+    const carona = transportMode === 'carona' ? caronaDaViagem({ origem: originCity, destino: dest, data: arrivalDate, pessoas: lerPessoas(groupType).total }) : null
+    if (carona?.url && carona.origem) {
+      const caronaMsg = `Você vai de carona: dá para procurar carona de ${carona.origem} para ${carona.destino} no site da BlaBlaCar. A Sol só abre a busca. A carona é combinada por lá.`
+      await saveMessage(phone, 'assistant', `${caronaMsg}\n${carona.url}`)
+      if (channel === 'whatsapp') {
+        await sleep(1200)
+        try { await sendCtaButton(phone, caronaMsg, 'Ver caronas', carona.url) } catch { await sendWithTyping(phone, `${caronaMsg}\n\n${carona.url}`, 500) }
       }
     }
 

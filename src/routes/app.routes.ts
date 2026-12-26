@@ -15,7 +15,8 @@ import { cancelGuiaReminder } from '../services/guia-reminder.service'
 import { estadoDoAlbum, apagarFotoDoAlbum, MENSAGEM_BLOQUEIO } from '../services/album.service'
 import { listarViagens, criarViagem, definirPrincipal, removerViagem, excluirRoteiro, removerViagemVazia, viagemDaPessoa, ligarFotoAViagem, type DetalhesDaViagem } from '../services/viagens.service'
 import { conferirPadroes, lerPadroes } from '../services/padroes.service'
-import { estimarGastos } from '../services/estimativa.service'
+import { estimarGastos, lerPessoas } from '../services/estimativa.service'
+import { caronaDaViagem, cidadeDaCarona } from '../services/carona.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
 import { guiaLiberadaAte, darGuiaLiberada } from '../services/guia-liberada.service'
@@ -555,6 +556,9 @@ router.get('/api/app/roteiro', clientAuthMiddleware, async (req: Request, res: R
       // V2 (IMP-03): "A partir de <origem>" quando o roteiro nasceu de um link ou vídeo importado
       importadoDe: await prisma.$queryRaw<{ o: string | null }[]>`select configuracao->>'importadoDe' as o from "Itinerary" where id = ${itinerary.id}`.then(r => r[0]?.o ?? null).catch(() => null),
       avaliacoes: await avaliacoesDoRoteiro(phone, itinerary.id).catch(() => ({})),
+      // Vai de carona: atalho para a busca de caronas (só o link; a Sol não vende nem mostra preço de carona)
+      carona: await prisma.$queryRaw<{ t: string | null; o: string | null }[]>`select configuracao->>'transporte' as t, configuracao->>'origem' as o from "Itinerary" where id = ${itinerary.id}`
+        .then(async r => r[0]?.t === 'carona' ? caronaDaViagem({ origem: cidadeDaCarona(r[0].o) ? r[0].o : await lerPadroes(phone).then(p => p.origem).catch(() => null), destino: itinerary.destination, data: itinerary.arrivalDate, pessoas: lerPessoas(itinerary.groupType).total }) : null).catch(() => null),
       // Estimativa de gasto por dia, calculada do próprio texto (custos por parada e trechos de carro). Sempre estimativa.
       // Por pessoa e para o grupo; fora do Brasil, com a moeda de origem (cidade de origem dos padrões) e a do destino (RA-ROT-30 e 31).
       estimativa: await Promise.all([
@@ -1048,7 +1052,7 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
     custos: ['econômico', 'melhor custo-benefício', 'conforto'].includes(b.custos) ? b.custos : 'melhor custo-benefício',
     hospedagem: typeof b.hospedagem === 'string' && b.hospedagem.trim() ? cortar(b.hospedagem.trim(), 120) : hospedagemDoDestino,
     origem: typeof b.origem === 'string' && b.origem.trim() ? cortar(b.origem.trim(), 80) : undefined,
-    transporte: (['aviao', 'carro', 'onibus', 'local'] as const).find(t => t === b.transporte),
+    transporte: (['aviao', 'carro', 'onibus', 'carona', 'local'] as const).find(t => t === b.transporte),
     partida: b.partida && Number.isFinite(Number(b.partida.lat)) && Number.isFinite(Number(b.partida.lng)) && Math.abs(Number(b.partida.lat)) <= 90 && Math.abs(Number(b.partida.lng)) <= 180
       ? { lat: Number(b.partida.lat), lng: Number(b.partida.lng) } : undefined,
     paradasDoModelo: importacao ? importacao.lugares : modelo.length ? modelo : undefined,

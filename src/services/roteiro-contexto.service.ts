@@ -10,7 +10,7 @@ import { geocodeDestination } from './weather.service'
 import { log } from '../logger'
 import type { TrabalhoNaViagem } from './trabalho-viagem'
 
-export type Transporte = 'aviao' | 'carro' | 'onibus' | 'local'
+export type Transporte = 'aviao' | 'carro' | 'onibus' | 'carona' | 'local'
 // O que a pessoa pediu NA CONVERSA para este roteiro (21/12: pedidos como "sem shows" e "inclui a Casa de Anne Frank"
 // não chegavam a quem monta o roteiro, que saía igual duas vezes).
 export interface PedidosDaConversa { lugares: string[]; naoQuer?: string; deslocamento?: 'transporte_publico' | 'a_pe' | 'carro' | 'app_ou_taxi'; outros?: string }
