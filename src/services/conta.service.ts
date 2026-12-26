@@ -81,6 +81,7 @@ export async function excluirConta(phone: string): Promise<ResumoExclusao> {
   await prisma.$executeRaw`delete from public.sol_consentimentos where phone = ${phone}`
   await prisma.$executeRaw`delete from public.sol_cadastro where phone = ${phone}`
   await prisma.$executeRaw`delete from public.sol_creditos_guia where phone = ${phone}`
+  await prisma.$executeRaw`delete from public.sol_creditos_roteiro where phone = ${phone}`
     // Registro de compra: fica 5 anos por obrigação fiscal (valor, data, meio e identificador do pagamento), marcado
   // como de conta excluída; o conteúdo do pedido (destino, datas) e o código do Pix saem. Entrar de novo com o
   // mesmo número cria uma conta nova: estes registros não reativam nada.

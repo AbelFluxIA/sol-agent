@@ -3,6 +3,7 @@
 // - Quem conclui o cadastro pelo link fica ligado a quem convidou e ganha 1 dia de Guia.
 // - Convertido = cadastro pelo link + primeiro roteiro com data futura pronto.
 // - Patamares de quem convida: 3 convertidos = 1 dia de Guia; 10 = 3 dias; 25 = Embaixador.
+// - A cada 2 convertidos, 1 crédito de roteiro (RA-IND-08, em cota.service.ts).
 //   O crédito de patamar libera 24 h depois.
 // - Crédito vale 30 dias (o que vence primeiro é usado primeiro); resgate de até
 //   3 dias por viagem e 5 por mês. A Guia resgatada vale até o fim dos dias e desliga sozinha.
@@ -11,6 +12,7 @@ import prisma, { getOrCreateConversation, updateConversation } from './database.
 import { config } from '../config'
 import { log } from '../logger'
 import { guiaLiberadaAte } from './guia-liberada'
+import { creditoPorIndicacao, creditosDeRoteiro } from './cota.service'
 
 const DIA_MS = 86400000
 const VALIDADE_CREDITO_DIAS = 30
@@ -70,6 +72,8 @@ export async function registrarConversao(convidadoPhone: string, chegada: string
   const total = (await prisma.$queryRaw<{ n: number }[]>`
     select count(*)::int as n from public.sol_indicacoes where indicador_phone = ${indicador} and convertido_em is not null`)[0].n
   for (const p of PATAMARES) if (total >= p.n) await darCredito(indicador, p.dias, p.origem, new Date(Date.now() + DIA_MS)) // libera 24 h depois
+  // RA-IND-08: a cada 2 indicações aceitas, 1 crédito de roteiro (soma aos dias de Guia dos patamares)
+  await creditoPorIndicacao(indicador, total).catch(err => log.warn('crédito de roteiro não gravado', { phone: indicador, step: 'indicacao', data: { error: (err as Error).message } }))
   log.info('indicação convertida', { phone: convidadoPhone, step: 'indicacao', data: { indicador, total } })
 }
 
@@ -77,12 +81,13 @@ interface CreditoLinha { id: bigint; dias: number; usados: number; origem: strin
 
 export async function resumoIndicacao(phone: string) {
   const conv = await getOrCreateConversation(phone)
-  const [contagem, creditos, cad] = await Promise.all([
+  const [contagem, creditos, cad, roteiro] = await Promise.all([
     prisma.$queryRaw<{ convidados: number; convertidos: number }[]>`
       select count(*)::int as convidados, count(convertido_em)::int as convertidos from public.sol_indicacoes where indicador_phone = ${phone}`,
     prisma.$queryRaw<CreditoLinha[]>`
       select id, dias, usados, origem, libera_em, expira_em from public.sol_creditos_guia where phone = ${phone} order by expira_em asc`,
     prisma.$queryRaw<{ guia_ate: Date | null }[]>`select guia_ate from public.sol_cadastro where phone = ${phone}`,
+    creditosDeRoteiro(phone).catch(() => ({ disponiveis: 0, pendentes: 0 })),
   ])
   const agora = new Date()
   const { convidados, convertidos } = contagem[0]
@@ -103,6 +108,8 @@ export async function resumoIndicacao(phone: string) {
       itens: vivos.map(c => ({ dias: c.dias - c.usados, origem: c.origem, liberaEm: c.libera_em.toISOString(), expiraEm: c.expira_em.toISOString(), liberado: c.libera_em <= agora })),
     },
     guiaAte: cad[0]?.guia_ate ? cad[0].guia_ate.toISOString().slice(0, 10) : null,
+    // RA-IND-08: 1 crédito de roteiro (1 roteiro de 1 dia) a cada 2 indicações aceitas
+    creditosRoteiro: { ...roteiro, faltamParaOProximo: 2 - (convertidos % 2), aCada: 2 },
     regras: { maxDiasPorViagem: MAX_DIAS_POR_VIAGEM, maxDiasPorMes: MAX_DIAS_POR_MES, validadeDias: VALIDADE_CREDITO_DIAS },
   }
 }

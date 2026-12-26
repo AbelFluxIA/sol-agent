@@ -79,7 +79,7 @@ export function solKnowledge(semVenda = false): string {
       .replace('__COMO_ATIVAR__', '## Como eu ativo a Sol Guia?\nNo app, a Guia fica na aba "Guia". Se perguntarem como ativar, chame a tool ativar_guia. Não cite preço.')
   }
   return BASE
-    .replace('__PRECO_DO_ROTEIRO__', `- Sem a Guia: ${r.roteirosGratisSemana} ${r.roteirosGratisSemana === 1 ? 'roteiro grátis' : 'roteiros grátis'} por semana, de 1 dia cada. Cada dia a mais custa ${reais(r.diaRoteiroPreco)}. Até ${r.maxDiasSemGuia} dias por roteiro.\n- Com a Guia: até ${r.guiaRoteirosSemana} roteiros por semana, de até ${r.maxDiasComGuia} dias, sem cobrança por dia.\nO valor é o mesmo no app e no WhatsApp. O total aparece antes de o roteiro ser gerado.`)
+    .replace('__PRECO_DO_ROTEIRO__', `- Sem a Guia: ${r.roteirosGratisSemana} ${r.roteirosGratisSemana === 1 ? 'roteiro grátis' : 'roteiros grátis'} por semana, de 1 dia cada. Cada dia a mais custa ${reais(r.diaRoteiroPreco)}. Até ${r.maxDiasSemGuia} dias por roteiro.\n- Com a Guia: até ${r.guiaRoteirosSemana} roteiros por semana${new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) >= r.guiaCotaNovaDesde ? ` e ${r.guiaRoteirosMes} por mês (vale o limite que acabar primeiro)` : ''}, de até ${r.maxDiasComGuia} dias, sem cobrança por dia.\nO valor é o mesmo no app e no WhatsApp. O total aparece antes de o roteiro ser gerado.`)
     .replace('__PRECO_DA_GUIA__', `, por ${reais(r.guiaPrecoDia)} por dia ou ${reais(r.guiaPrecoMes)} por 30 dias corridos (vale a partir da compra, até o último dia do prazo, com ou sem viagem em andamento; comprar de novo soma no fim do prazo; a Guia comprada num canal vale igual no outro)`)
     .replace('__COMO_ATIVAR__', COMO_ATIVAR)
 }

@@ -2,7 +2,7 @@
 // para quem está em viagem com a Guia (tempo ruim hoje, evento hoje na cidade, parada do
 // roteiro que consta fechada). Os automáticos são avaliados quando o app pede os avisos
 // (no máximo uma vez por hora por pessoa) e também pelo job de 30 em 30 min, que manda
-// pelo WhatsApp dentro das regras: no máximo 3 por dia, das 8h às 21h, e só com a conversa
+// pelo WhatsApp dentro das regras: no máximo 3 por dia, das 7h às 22h (RA-ALE-12), e só com a conversa
 // aberta nas últimas 24 h (fora disso o WhatsApp exige mensagem modelo paga).
 import prisma, { getOrCreateConversation, getLatestItinerary, getLastUserMessageAt, getActiveCompanions } from './database.service'
 import { geocodeDestination, getWeatherData, emLugar, estadoComoDestino } from './weather.service'
@@ -206,6 +206,66 @@ export async function dispensarAviso(phone: string, id: string): Promise<void> {
     on conflict (phone, chave) do nothing`
 }
 
+// Volta um aviso para "não lido" (central de avisos, RA-ALE-06)
+export async function marcarNaoLido(phone: string, id: string): Promise<void> {
+  const n = Number(id.slice(1))
+  if (!Number.isInteger(n) || n <= 0) return
+  if (id.startsWith('a')) await prisma.$executeRaw`update public.sol_avisos set lido_em = null where id = ${n} and phone = ${phone}`
+  else if (id.startsWith('c')) await prisma.$executeRaw`delete from public.sol_avisos where phone = ${phone} and tipo = 'comunicado-lido' and chave = ${`comunicado:${n}`}`
+}
+
+// Central de avisos (RA-ALE-06): os avisos dos últimos 30 dias, com os já lidos e os vencidos ("Encerrado").
+// O estado de lido fica na conta, igual em todos os aparelhos. Vencido não entra na contagem.
+export interface AvisoDaCentral extends Aviso { lido: boolean; encerrado: boolean }
+export async function centralDeAvisos(phone: string, cidadeAtual?: string | null): Promise<{ avisos: AvisoDaCentral[]; naoLidos: number; severoNaoLido: boolean }> {
+  const conv = await getOrCreateConversation(phone)
+  const cidades = [conv.destination, cidadeAtual ?? null].filter((x): x is string => !!x).map(normalizarCidade).filter(Boolean)
+  const [comunicados, pessoais, lidos] = await Promise.all([
+    prisma.$queryRaw<Comunicado[]>`select id::int as id, titulo, texto, nivel, cidade, link, inicio, fim, criado_por, criado_em, encerrado_em from public.sol_comunicados
+      where inicio <= now() and criado_em > now() - interval '30 days' order by criado_em desc limit 30`,
+    prisma.$queryRaw<{ id: number; tipo: string; nivel: Nivel; titulo: string; texto: string; link: string | null; criado_em: Date; lido_em: Date | null; valido_ate: Date | null }[]>`
+      select id::int as id, tipo, nivel, titulo, texto, link, criado_em, lido_em, valido_ate from public.sol_avisos
+      where phone = ${phone} and tipo <> 'comunicado-lido' and criado_em > now() - interval '30 days' order by criado_em desc limit 50`,
+    prisma.$queryRaw<{ chave: string }[]>`select chave from public.sol_avisos where phone = ${phone} and tipo = 'comunicado-lido'`,
+  ])
+  const jaLidos = new Set(lidos.map(x => x.chave))
+  const agora = Date.now()
+  const avisos: AvisoDaCentral[] = [
+    ...comunicados.filter(c => !c.cidade || cidades.includes(c.cidade)).map((c): AvisoDaCentral => ({
+      id: `c${c.id}`, origem: 'equipe', tipo: 'comunicado', nivel: c.nivel, titulo: c.titulo, texto: c.texto, link: c.link, em: c.criado_em.toISOString(),
+      lido: jaLidos.has(`comunicado:${c.id}`), encerrado: !!c.encerrado_em || c.fim.getTime() <= agora })),
+    ...pessoais.map((a): AvisoDaCentral => ({
+      id: `a${a.id}`, origem: 'sol', tipo: a.tipo, nivel: a.nivel, titulo: a.titulo, texto: a.texto, link: a.link, em: a.criado_em.toISOString(),
+      lido: !!a.lido_em, encerrado: !!a.valido_ate && a.valido_ate.getTime() <= agora })),
+  ].sort((x, y) => Number(x.encerrado) - Number(y.encerrado) || (x.em < y.em ? 1 : -1))
+  // Esta lista NÃO marca o aviso como visto: o sino a consulta a cada abertura do Início só para contar,
+  // e marcar aqui faria a pessoa deixar de receber a notificação no celular. Quem marca é a lista do Início.
+  const abertos = avisos.filter(a => !a.lido && !a.encerrado)
+  return { avisos, naoLidos: abertos.length, severoNaoLido: abertos.some(a => a.nivel === 'urgente') }
+}
+export async function marcarTodosLidos(phone: string, cidadeAtual?: string | null): Promise<void> {
+  const { avisos } = await centralDeAvisos(phone, cidadeAtual)
+  for (const a of avisos) if (!a.lido) await dispensarAviso(phone, a.id)
+}
+
+// Horário dos avisos no celular (RA-ALE-12): padrão das 7h às 22h, ou a qualquer hora ("24 horas").
+// O Alerta Severo (nível urgente) fica fora do horário e do limite de 3 por dia, e não desliga (RA-ALE-02).
+export type HorarioDosAvisos = 'padrao' | '24h'
+export const AVISOS_DAS = 7
+export const AVISOS_ATE = 22
+export const AVISOS_POR_DIA = 3
+export async function lerHorarioDosAvisos(phone: string): Promise<HorarioDosAvisos> {
+  const r = await prisma.$queryRaw<{ avisos_horario: string | null }[]>`select avisos_horario from public.sol_cadastro where phone = ${phone}`
+  return r[0]?.avisos_horario === '24h' ? '24h' : 'padrao'
+}
+export async function gravarHorarioDosAvisos(phone: string, horario: HorarioDosAvisos): Promise<void> {
+  const valor = horario === '24h' ? '24h' : null
+  await prisma.$executeRaw`
+    insert into public.sol_cadastro (phone, avisos_horario, atualizado_em) values (${phone}, ${valor}, now())
+    on conflict (phone) do update set avisos_horario = excluded.avisos_horario, atualizado_em = now()`
+}
+const dentroDoHorario = (hora: number) => hora >= AVISOS_DAS && hora < AVISOS_ATE
+
 // Texto curto dos avisos ativos, para a Sol saber deles na conversa
 export async function avisosParaConversa(phone: string): Promise<string> {
   try {
@@ -236,7 +296,9 @@ export async function enviarAvisosDe(phone: string, porPush: boolean, mandar: (a
   // Só vai para o celular o que importa: o resumo da manhã (um só, que já fala do tempo, de parada fechada e
   // dos eventos) e, depois dele, avisos de atenção ou urgentes que surgirem. Evento sozinho não notifica:
   // fica no resumo e na lista do app. O que a pessoa já viu no app também não notifica.
-  // Teto: 2 por dia (3 se houver aviso urgente). Antes eram 3 de qualquer tipo.
+  // RA-ALE-12: no máximo 3 por dia, das 7h às 22h (ou a qualquer hora para quem escolheu "24 horas").
+  // O Alerta Severo (urgente) sai sempre: fora do limite e do horário.
+  const foraDoHorario = !dentroDoHorario(Math.floor(horaBR() / 60)) && (await lerHorarioDosAvisos(phone).catch((): HorarioDosAvisos => 'padrao')) !== '24h'
   const candidatos = await prisma.$queryRaw<{ id: number; tipo: string; nivel: Nivel; titulo: string; texto: string; link: string | null }[]>`
     select id::int as id, tipo, nivel, titulo, texto, link from public.sol_avisos
     where phone = ${phone} and tipo <> 'comunicado-lido' and enviado_whatsapp_em is null and enviado_push_em is null and lido_em is null and visto_app_em is null
@@ -252,7 +314,7 @@ export async function enviarAvisosDe(phone: string, porPush: boolean, mandar: (a
     pendentes = candidatos.filter(a => a.tipo === 'resumo' || a.nivel === 'urgente')
   }
   for (const a of pendentes) {
-    if (enviadosHoje >= (a.nivel === 'urgente' ? 3 : 2)) continue
+    if (a.nivel !== 'urgente' && (foraDoHorario || enviadosHoje >= AVISOS_POR_DIA)) continue
     if (!(await mandar(a))) break // inscrições vencidas: na próxima rodada cai no WhatsApp
     if (porPush) await prisma.$executeRaw`update public.sol_avisos set enviado_push_em = now() where id = ${a.id}`
     else await prisma.$executeRaw`update public.sol_avisos set enviado_whatsapp_em = now() where id = ${a.id}`
@@ -274,10 +336,10 @@ async function telefonesComAvisoDeGuia(): Promise<string[]> {
 // Para cada pessoa em viagem com a Guia: avalia as regras e manda o que ainda não foi.
 // Quem ligou as notificações do app recebe por lá (sem custo e sem a janela de 24 h);
 // quem não ligou recebe pelo WhatsApp, só com a conversa aberta nas últimas 24 h.
-// Nos dois casos: no máximo 3 por dia, das 8h às 21h, urgentes primeiro.
+// Nos dois casos: no máximo 3 por dia, das 7h às 22h (RA-ALE-12); o urgente sai sempre.
 export async function enviarAvisosPendentes(): Promise<void> {
-  const hora = Math.floor(horaBR() / 60)
-  if (hora < 8 || hora >= 21) return // horário de silêncio
+  // O horário de silêncio é conferido por pessoa em enviarAvisosDe (quem escolheu "24 horas" recebe a qualquer hora,
+  // e o Alerta Severo sai sempre). Pelo WhatsApp, fora do horário só sai o urgente.
   const emViagem = await getActiveCompanions()
   // Aviso de fim de prazo ou de Guia encerrada vale também para quem não está em viagem ou já ficou sem a Guia
   const ativos = [...new Set([...emViagem.map(a => a.phone), ...await telefonesComAvisoDeGuia().catch((): string[] => [])])].map(phone => ({ phone }))

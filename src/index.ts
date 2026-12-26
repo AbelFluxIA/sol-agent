@@ -18,6 +18,7 @@ import { iniciarContaDasLojas } from './services/conta-lojas.service'
 import { criarRoteiroPeloApp } from './agents/sol.agent'
 import { carregarExclusoesPendentes, executarExclusoesVencidas } from './services/exclusao.service'
 import { limparRegistrosVencidos } from './services/acessos.service'
+import { atualizarCotacao } from './services/cambio.service'
 import { limparEventosDoSite } from './services/site-medicao.service'
 import { waitForActiveOperations, operacoesAtivas } from './shutdown'
 import adminRoutes from './routes/admin.routes'
@@ -171,6 +172,8 @@ async function bootstrap() {
     const limpeza = () => { limparRegistrosVencidos().catch(err => log.error('erro na limpeza de registros legais', err, { step: 'acessos' })); limparEventosDoSite().catch(err => log.error('erro na limpeza dos eventos do site', err, { step: 'site' })); void linksVencidos() }
     setInterval(limpeza, 24 * 3600_000).unref()
     if (process.env.MODO_CARGA !== '1') setTimeout(limpeza, 120_000).unref()
+    // Cotação de referência do dia (RA-ROT-31): já fica guardada para a primeira estimativa de viagem fora do Brasil
+    if (process.env.MODO_CARGA !== '1') void atualizarCotacao().catch(() => null)
 
     if (!config.meta.appSecret) log.warn('META_APP_SECRET não definido: a assinatura do webhook do WhatsApp não é conferida', { step: 'bootstrap' })
     if (!config.abacatePay.webhookSecret) log.warn('ABACATEPAY_WEBHOOK_SECRET vazio: webhooks de pagamento recusados', { step: 'bootstrap' })

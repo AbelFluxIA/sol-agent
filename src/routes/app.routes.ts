@@ -14,7 +14,7 @@ import { trackOperation } from '../shutdown'
 import { cancelGuiaReminder } from '../services/guia-reminder.service'
 import { estadoDoAlbum, apagarFotoDoAlbum, MENSAGEM_BLOQUEIO } from '../services/album.service'
 import { listarViagens, criarViagem, definirPrincipal, removerViagem, excluirRoteiro, removerViagemVazia, viagemDaPessoa, ligarFotoAViagem, type DetalhesDaViagem } from '../services/viagens.service'
-import { conferirPadroes } from '../services/padroes.service'
+import { conferirPadroes, lerPadroes } from '../services/padroes.service'
 import { estimarGastos } from '../services/estimativa.service'
 import { saveCustomerPhotoBuffer } from '../services/media.service'
 import { estadoDaGuia } from '../services/guia-prazo.service'
@@ -32,7 +32,7 @@ import { fotoDoLocal, fotosLigadas } from '../services/fotos-lugar.service'
 import { trocarAtividade, avaliarAtividade, avaliacoesDoRoteiro, MOTIVOS_DE_TROCA } from '../services/troca.service'
 import { lerLugar, podeConsultarGoogle } from '../services/verificacao.service'
 import { pertoDeMim } from '../services/perto.service'
-import { avisosPara, dispensarAviso, alertasUrgentesDaCidade } from '../services/avisos.service'
+import { avisosPara, dispensarAviso, alertasUrgentesDaCidade, marcarNaoLido, marcarTodosLidos, centralDeAvisos, lerHorarioDosAvisos, gravarHorarioDosAvisos } from '../services/avisos.service'
 import { pushLigado, chavePublica, inscricaoValida, inscrever, sair, enviarPush } from '../services/push.service'
 import { nomesDasParadas } from '../services/roteiro-texto'
 import {
@@ -53,6 +53,9 @@ import { log } from '../logger'
 import { contar, excedeu, limitar, limiteGeral, limiteDeArquivos, marcar, podeHoje, segredoConfere } from '../middleware/limites'
 import { pedirExclusao, cancelarExclusao, exclusaoPedidaEm, ESPERA_DIAS, PRAZO_DIAS } from '../services/exclusao.service'
 import { criarCompra, gerarPix, gerarCheckout, lerPagamento, conferirNaAbacate, precoDoRoteiro, precoUnitario, diasDaViagem, type TipoCompra } from '../services/pagamento.service'
+import { cotaDe } from '../services/cota.service'
+import { lerPrimeirosPassos, mudarPrimeirosPassos } from '../services/primeiros-passos.service'
+import { previsaoParaOApp } from '../services/previsao.service'
 import { confirmarPagamento } from '../services/pagamento-entrega.service'
 import { vincularConvite, resumoIndicacao, resgatarDiasGuia, limparPrazoGuia } from '../services/indicacao.service'
 import prisma from '../services/database.service'
@@ -325,7 +328,8 @@ router.get('/api/app/perfil', clientAuthMiddleware, async (req: Request, res: Re
       // Só para a equipe: recursos desbloqueados (sem limite e sem pagamento) e recursos da V2 visíveis
       equipe: ehAdmin(phone) ? { desbloqueado: estaDesbloqueado(phone), v2: veV2(phone) } : undefined,
       // Roteiros gerados nesta semana (RA-ROT-01) e cadastro/aceites do app
-      cota: { ...cota, limite: conv.hasCompanion ? config.regras.guiaRoteirosSemana : config.regras.roteirosGratisSemana },
+      // Com a Guia e a regra de 01/01/2027: vem também `mes` (usados, limite, renovaEm) e `acabou` (qual limite acabou)
+      cota: await cotaDe(phone, !!conv.hasCompanion).catch(() => ({ ...cota, limite: conv.hasCompanion ? config.regras.guiaRoteirosSemana : config.regras.roteirosGratisSemana })),
       cadastro,
       consentimentos: aceites,
       hasPaid: conv.hasPaid,
@@ -552,9 +556,11 @@ router.get('/api/app/roteiro', clientAuthMiddleware, async (req: Request, res: R
       importadoDe: await prisma.$queryRaw<{ o: string | null }[]>`select configuracao->>'importadoDe' as o from "Itinerary" where id = ${itinerary.id}`.then(r => r[0]?.o ?? null).catch(() => null),
       avaliacoes: await avaliacoesDoRoteiro(phone, itinerary.id).catch(() => ({})),
       // Estimativa de gasto por dia, calculada do próprio texto (custos por parada e trechos de carro). Sempre estimativa.
-      estimativa: await prisma.$queryRaw<{ t: string | null }[]>`select configuracao->>'transporte' as t from "Itinerary" where id = ${itinerary.id}`
-        .then(r => r[0]?.t ?? null).catch(() => null)
-        .then(transporte => { try { return estimarGastos(itinerary.rawItinerary, itinerary.groupType, transporte) } catch (e) { log.warn('estimativa de gastos falhou', { phone, step: 'app-roteiro', data: { error: (e as Error).message } }); return null } }),
+      // Por pessoa e para o grupo; fora do Brasil, com a moeda de origem (cidade de origem dos padrões) e a do destino (RA-ROT-30 e 31).
+      estimativa: await Promise.all([
+        prisma.$queryRaw<{ t: string | null }[]>`select configuracao->>'transporte' as t from "Itinerary" where id = ${itinerary.id}`.then(r => r[0]?.t ?? null).catch(() => null),
+        lerPadroes(phone).then(p => p.origem).catch(() => null),
+      ]).then(([transporte, origem]) => { try { return estimarGastos(itinerary.rawItinerary, itinerary.groupType, transporte, { destino: itinerary.destination, origem, precosEm: itinerary.createdAt }) } catch (e) { log.warn('estimativa de gastos falhou', { phone, step: 'app-roteiro', data: { error: (e as Error).message } }); return null } }),
     })
   } catch (err) {
     log.error('erro ao buscar roteiro do app', err, { phone, step: 'app-roteiro' })
@@ -697,11 +703,78 @@ router.get('/api/app/avisos', clientAuthMiddleware, async (req: Request, res: Re
 router.post('/api/app/avisos/lido', clientAuthMiddleware, async (req: Request, res: Response) => {
   const phone = (req as any).clientPhone as string
   const id = typeof req.body?.id === 'string' ? cortar(req.body.id, 20) : ''
+  // Central de avisos: { todos: true } marca todos como lidos; { id, lido: false } volta para não lido
+  if (req.body?.todos === true) {
+    try { await marcarTodosLidos(phone, typeof req.body?.cidade === 'string' ? cortar(req.body.cidade.trim(), 80) : null); res.json({ ok: true }) } catch (err) {
+      log.error('erro ao marcar avisos como lidos', err, { phone, step: 'avisos' })
+      res.status(500).json({ error: 'Não consegui salvar agora' })
+    }
+    return
+  }
   if (!/^[ac]\d+$/.test(id)) { res.status(400).json({ error: 'Informe o aviso' }); return }
-  try { await dispensarAviso(phone, id); res.json({ ok: true }) } catch (err) {
+  try { await (req.body?.lido === false ? marcarNaoLido(phone, id) : dispensarAviso(phone, id)); res.json({ ok: true }) } catch (err) {
     log.error('erro ao dispensar aviso', err, { phone, step: 'avisos' })
     res.status(500).json({ error: 'Não consegui salvar agora' })
   }
+})
+
+// Central de avisos (RA-ALE-06): últimos 30 dias, com lidos e encerrados, e a contagem para o sino
+router.get('/api/app/avisos/central', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  const cidade = typeof req.query.cidade === 'string' ? cortar(req.query.cidade.trim(), 80) : null
+  try {
+    res.set('Cache-Control', 'private, no-store').json(await centralDeAvisos(phone, cidade))
+  } catch (err) {
+    log.error('erro na central de avisos', err, { phone, step: 'avisos' })
+    res.json({ avisos: [], naoLidos: 0, severoNaoLido: false })
+  }
+})
+
+// Horário dos avisos no celular (RA-ALE-12): 'padrao' (7h às 22h) ou '24h'. O Alerta Severo sai sempre.
+router.get('/api/app/avisos/horario', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try { res.json({ horario: await lerHorarioDosAvisos(phone) }) } catch (err) {
+    log.error('erro ao ler o horário dos avisos', err, { phone, step: 'avisos' })
+    res.status(500).json({ error: 'Erro interno' })
+  }
+})
+router.post('/api/app/avisos/horario', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  const horario = req.body?.horario
+  if (horario !== 'padrao' && horario !== '24h') { res.status(400).json({ error: 'Escolha o horário' }); return }
+  try { await gravarHorarioDosAvisos(phone, horario); res.json({ horario }) } catch (err) {
+    log.error('erro ao gravar o horário dos avisos', err, { phone, step: 'avisos' })
+    res.status(500).json({ error: 'Não consegui salvar agora' })
+  }
+})
+
+// "Primeiros passos" do Início (RA-NAV-10): o que foi feito ou tirado fica na conta
+router.get('/api/app/primeiros-passos', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  try { res.set('Cache-Control', 'private, no-store').json(await lerPrimeirosPassos(phone)) } catch (err) {
+    log.error('erro nos primeiros passos', err, { phone, step: 'primeiros-passos' })
+    res.status(500).json({ error: 'Erro interno' })
+  }
+})
+router.post('/api/app/primeiros-passos', clientAuthMiddleware, async (req: Request, res: Response) => {
+  const phone = (req as any).clientPhone as string
+  const b = req.body ?? {}
+  try { res.json(await mudarPrimeirosPassos(phone, { feito: b.feito, tirado: b.tirado, desfazer: b.desfazer, encerrar: b.encerrar })) } catch (err) {
+    log.error('erro ao gravar os primeiros passos', err, { phone, step: 'primeiros-passos' })
+    res.status(500).json({ error: 'Não consegui salvar agora' })
+  }
+})
+
+// Previsão do tempo pelo servidor: a resposta é a do Open-Meteo, guardada por 20 minutos por lugar.
+// tipo=dias (previsão de até 16 dias) ou tipo=agora (agora e próximas horas).
+router.get('/api/app/previsao', clientAuthMiddleware, limitar('previsao', 240, 3600_000), async (req: Request, res: Response) => {
+  const lat = Number(req.query.lat), lon = Number(req.query.lon)
+  const tipo = req.query.tipo === 'agora' ? 'agora' : 'dias'
+  const dias = Math.min(16, Math.max(1, Math.round(Number(req.query.dias) || 7)))
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) { res.status(400).json({ error: 'Informe o lugar' }); return }
+  const dados = await previsaoParaOApp(lat, lon, tipo, dias)
+  if (!dados) { res.status(502).json({ error: 'Previsão indisponível agora' }); return }
+  res.set('Cache-Control', 'private, max-age=600').json(dados)
 })
 
 // ─── GET /api/app/eventos-proximos ───────────────────────────────────────────
@@ -950,7 +1023,7 @@ router.post('/api/app/roteiros/criar', clientAuthMiddleware, async (req: Request
   // RA-ROT-02: sem a Guia, dias além do grátis são pagos. O app mostra o valor e abre o pagamento.
   const preco = await precoDoRoteiro(phone, dias)
   if (preco.diasPagos > 0) {
-    res.status(402).json({ error: 'Pagamento necessário', pagamento: { tipo: 'roteiro', dias, diasPagos: preco.diasPagos, valorCentavos: preco.valorCentavos, temGratis: preco.temGratis } }); return
+    res.status(402).json({ error: 'Pagamento necessário', pagamento: { tipo: 'roteiro', dias, diasPagos: preco.diasPagos, valorCentavos: preco.valorCentavos, temGratis: preco.temGratis, cotaDaGuia: preco.cotaDaGuia ?? null, usaCredito: !!preco.usaCredito } }); return
   }
   if (!estaDesbloqueado(phone) && excedeu('criar-roteiro', phone, 3, 600_000)) { res.status(429).json({ error: 'Espere alguns minutos antes de pedir outro roteiro.' }); return }
   // V2 (RPU-03): "Usar este roteiro" leva as paradas do roteiro público; a conferência é refeita para as datas novas
@@ -1263,7 +1336,8 @@ router.post('/api/app/pagamento', clientAuthMiddleware, async (req: Request, res
       const data = /^\d{4}-\d{2}-\d{2}$/
       if (typeof r.destino !== 'string' || r.destino.trim().length < 2 || !data.test(r.chegada) || !data.test(r.saida) || r.saida < r.chegada) { res.status(400).json({ error: 'Confira destino e datas' }); return }
       const total = diasDaViagem(r.chegada, r.saida)
-      if (total > config.regras.maxDiasSemGuia) { res.status(400).json({ error: `O roteiro pode ter até ${config.regras.maxDiasSemGuia} dias` }); return }
+      const maxDias = (await getOrCreateConversation(phone)).hasCompanion ? config.regras.maxDiasComGuia : config.regras.maxDiasSemGuia
+      if (total > maxDias) { res.status(400).json({ error: `O roteiro pode ter até ${maxDias} dias` }); return }
       const preco = await precoDoRoteiro(phone, total)
       if (preco.diasPagos < 1) { res.status(400).json({ error: 'Este roteiro não precisa de pagamento' }); return }
       dias = preco.diasPagos

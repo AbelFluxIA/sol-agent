@@ -77,7 +77,7 @@ async function encerrarVencidas(hoje: string): Promise<number> {
   const liberada = guiaLiberadaAte()
   const vencidas = await prisma.$queryRaw<{ phone: string; terminou: Date }[]>`
     with v as (select phone, guia_ate from public.sol_cadastro where guia_ate < ${hoje}::date for update)
-    update public.sol_cadastro c set guia_terminou_em = v.guia_ate, guia_ate = null from v where c.phone = v.phone
+    update public.sol_cadastro c set guia_terminou_em = v.guia_ate, guia_ate = null, guia_desde = null from v where c.phone = v.phone
     returning c.phone, v.guia_ate as terminou`
   if (!vencidas.length) return 0
   const cortesia = vencidas.filter(v => liberada && guiaLiberadaAte(v.phone))

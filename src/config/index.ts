@@ -98,7 +98,16 @@ export const config = {
     roteirosGratisSemana: Number(process.env.FREE_ROTEIROS_PER_WEEK ?? 2),
     diaRoteiroPreco: Number(process.env.ROTEIRO_DAY_PRICE_BRL ?? 4.9),
     maxDiasSemGuia: Number(process.env.ROTEIRO_MAX_DAYS ?? 5), // RA-ROT-24; dias além do grátis são pagos (RA-ROT-02)
-    guiaRoteirosSemana: Number(process.env.GUIA_ROTEIROS_PER_WEEK ?? 30),
+    // Cota da Guia (RA-ROT-03, D-665): até 31/12/2026, 30 por semana; de 01/01/2027 em diante, 7 por semana e 30 por mês.
+    // O valor muda sozinho na data (GUIA_COTA_NOVA_DESDE), para o app, para a Sol e para a cobrança ao mesmo tempo.
+    guiaCotaNovaDesde: process.env.GUIA_COTA_NOVA_DESDE || '2027-01-01',
+    guiaRoteirosSemanaAntiga: Number(process.env.GUIA_ROTEIROS_PER_WEEK_ANTIGA ?? 30),
+    guiaRoteirosSemanaNova: Number(process.env.GUIA_ROTEIROS_PER_WEEK ?? 7),
+    guiaRoteirosMes: Number(process.env.GUIA_ROTEIROS_PER_MONTH ?? 30),
+    get guiaRoteirosSemana(): number {
+      const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+      return hoje >= this.guiaCotaNovaDesde ? this.guiaRoteirosSemanaNova : this.guiaRoteirosSemanaAntiga
+    },
     maxDiasComGuia: Number(process.env.GUIA_ROTEIRO_MAX_DAYS ?? 7),
     guiaPrecoDia: Number(process.env.SOL_GUIA_PRICE_PER_DAY_BRL ?? 9.9),
     guiaPrecoMes: Number(process.env.GUIA_MONTH_PRICE_BRL ?? 29.9),

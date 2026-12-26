@@ -350,18 +350,8 @@ router.post('/webhook/payment', async (req: Request, res: Response) => {
       await updateItinerary(itinerary.id, { status: 'paid', paymentId })
     }
 
-    // Credita o referrer se este usuário foi indicado
-    const conv = await getOrCreateConversation(phone)
-    if (conv.referredBy) {
-      const referrerPhone = await getReferrerPhone(conv.referredBy)
-      if (referrerPhone) {
-        await addFreeCredit(referrerPhone)
-        const { sendWithTyping } = await import('../services/whatsapp.service')
-        sendWithTyping(referrerPhone, 'Alguém usou seu link de indicação e acabou de pagar! 🎉 Você ganhou 1 roteiro grátis. É só usar quando quiser.', 500)
-          .catch(err => log.warn('notificação de referral falhou', { phone: referrerPhone, data: { msg: err.message } }))
-        log.info('crédito grátis enviado ao referrer', { phone: referrerPhone })
-      }
-    }
+    // A indicação não rende mais nada no pagamento: quem convidou ganha quando o convidado cria o primeiro
+    // roteiro com data futura (dias de Guia por patamar e 1 crédito de roteiro a cada 2 aceitas, RA-IND-08).
 
     trackOperation('generate-itinerary', () => generateAndSendItinerary(phone, undefined, canalAtual(phone))).catch(err => {
       log.error('erro ao gerar roteiro pós-pagamento', err, { phone })

@@ -8,7 +8,7 @@
 import axios from 'axios'
 import crypto from 'crypto'
 import prisma, { getOrCreateConversation, updateConversation } from './database.service'
-import { roteirosDaSemana } from './presenca.service'
+import { cotaDe } from './cota.service'
 import { config } from '../config'
 import { log } from '../logger'
 import { guiaLiberadaAte } from './guia-liberada'
@@ -45,16 +45,30 @@ export function diasDaViagem(chegada: string, saida: string): number {
   return Number.isFinite(n) ? Math.max(1, n) : 1
 }
 
-export async function precoDoRoteiro(phone: string, dias: number): Promise<{ diasPagos: number; valorCentavos: number; temGratis: boolean }> {
+export interface PrecoDoRoteiro {
+  diasPagos: number; valorCentavos: number; temGratis: boolean
+  // Com a Guia e a cota usada (RA-ROT-03): qual limite acabou e quando renova. O roteiro sai avulso, sem bloquear (D-287).
+  cotaDaGuia?: { acabou: 'semana' | 'mes'; renovaEm: string }
+  // Sem a Guia e sem cota na semana: o 1º dia sai por um crédito de roteiro ganho por indicação (RA-IND-08)
+  usaCredito?: boolean
+}
+export async function precoDoRoteiro(phone: string, dias: number): Promise<PrecoDoRoteiro> {
   // Modo grátis de teste (DEMO_FREE_MODE): o app avisa "roteiros grátis durante o teste", então nenhum dia é cobrado.
   // (Até 13/11 esta conta ignorava o modo de teste e cobrava os dias além do primeiro.)
   if (config.demoFreeMode) return { diasPagos: 0, valorCentavos: 0, temGratis: true }
   const conv = await getOrCreateConversation(phone)
-  if (conv.hasCompanion) return { diasPagos: 0, valorCentavos: 0, temGratis: true }
-  const cota = await roteirosDaSemana(phone)
-  const temGratis = cota.usados < config.regras.roteirosGratisSemana
+  const cota = await cotaDe(phone, !!conv.hasCompanion)
+  if (conv.hasCompanion) {
+    // Dentro da cota não há cobrança por dia. Cota usada: todos os dias saem avulsos.
+    if (!cota.acabou) return { diasPagos: 0, valorCentavos: 0, temGratis: true }
+    const renovaEm = cota.acabou === 'mes' ? cota.mes!.renovaEm : cota.renovaEm
+    return { diasPagos: dias, valorCentavos: dias * precoUnitario('roteiro'), temGratis: false, cotaDaGuia: { acabou: cota.acabou, renovaEm } }
+  }
+  const daSemana = cota.usados < config.regras.roteirosGratisSemana
+  const usaCredito = !daSemana && (cota.creditosRoteiro ?? 0) > 0
+  const temGratis = daSemana || usaCredito
   const diasPagos = Math.max(0, dias - (temGratis ? 1 : 0))
-  return { diasPagos, valorCentavos: diasPagos * precoUnitario('roteiro'), temGratis }
+  return { diasPagos, valorCentavos: diasPagos * precoUnitario('roteiro'), temGratis, ...(usaCredito ? { usaCredito } : {}) }
 }
 
 export interface Pagamento {

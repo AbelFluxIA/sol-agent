@@ -6,6 +6,7 @@ import OpenAI from 'openai'
 import { config } from '../config'
 import { precoDoRoteiro, diasDaViagem, criarCompra, gerarCheckout, precoUnitario, reais } from '../services/pagamento.service'
 import { registrarConversao, limparPrazoGuia, resumoIndicacao } from '../services/indicacao.service'
+import { acertarCreditoDoRoteiro } from '../services/cota.service'
 import { lerCadastro } from '../services/presenca.service'
 import { log } from '../logger'
 import { filaDeRoteiros } from '../services/fila.service'
@@ -1335,14 +1336,19 @@ async function atenderPedidoDeRoteiro(phone: string, args: GerarRoteirArgs, chan
 
   // RA-ROT-02: sem a Guia, o 1º dia sai grátis (se houver grátis na semana) e cada dia a mais é pago.
   // Cria a cobrança desta pessoa e manda o link; o roteiro é gerado quando o pagamento cai.
-  if (!existingConv.hasCompanion) {
+  // Com a Guia e a cota usada (RA-ROT-03), o roteiro também sai avulso: a Sol diz qual limite acabou e quando renova.
+  {
     const diasViagem = diasDaViagem(data_chegada, data_saida) // sair hoje e voltar amanhã = 1 dia
     const preco = await precoDoRoteiro(phone, diasViagem)
     if (preco.diasPagos > 0) {
       try {
         const compra = await criarCompra(phone, 'roteiro', preco.diasPagos, channel === 'app' ? 'app' : 'whatsapp', { args })
         const link = (await gerarCheckout(compra.ref))!
-        const texto = `Seu roteiro de ${diasViagem} ${diasViagem === 1 ? 'dia' : 'dias'} em ${destino} fica em ${reais(compra.valor_centavos)} (${preco.temGratis ? '1º dia sem cobrança, ' : ''}${preco.diasPagos} ${preco.diasPagos === 1 ? 'dia' : 'dias'} a ${reais(compra.valor_centavos / preco.diasPagos)}). É só pagar pelo link que eu já monto e te mando.`
+        const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
+        const daCota = preco.cotaDaGuia
+          ? (preco.cotaDaGuia.acabou === 'mes' ? `Você já usou os ${config.regras.guiaRoteirosMes} roteiros do mês da Guia. Renova em ${dm(preco.cotaDaGuia.renovaEm)}. ` : `Você já usou os ${config.regras.guiaRoteirosSemana} roteiros da semana da Guia. Renova domingo, 21h. `)
+          : ''
+        const texto = `${daCota}${daCota ? 'Se quiser agora, o' : 'Seu'} roteiro de ${diasViagem} ${diasViagem === 1 ? 'dia' : 'dias'} em ${destino} fica em ${reais(compra.valor_centavos)} (${preco.temGratis ? '1º dia sem cobrança, ' : ''}${preco.diasPagos} ${preco.diasPagos === 1 ? 'dia' : 'dias'} a ${reais(compra.valor_centavos / preco.diasPagos)}). É só pagar pelo link que eu já monto e te mando.`
         return enviarPagamento(phone, channel, texto, link)
       } catch (err) {
         log.error('erro ao criar cobrança do roteiro', err, { phone })
@@ -1681,6 +1687,8 @@ async function gerarEEnviarRoteiro(phone: string, forceDays: number | undefined,
         .catch(err => log.warn('não gravou as configurações do roteiro', { phone, step: 'verificacao', data: { error: (err as Error).message } }))
       // Veio por convite e a viagem é futura: conta como indicação convertida (RA-IND-03)
       registrarConversao(phone, arrivalDate).catch(err => log.error('erro ao registrar conversão', err, { phone, step: 'indicacao' }))
+      // Sem cota na semana e sem a Guia: o 1º dia saiu por um crédito de roteiro (RA-IND-08)
+      if (!estaDesbloqueado(phone)) acertarCreditoDoRoteiro(phone, !!conversation.hasCompanion, latestIt.id, diasDaViagem(arrivalDate, departureDate)).catch(err => log.warn('crédito de roteiro não acertado', { phone, step: 'cota', data: { error: (err as Error).message } }))
     }
 
     // Gera o PDF com o roteiro completo
